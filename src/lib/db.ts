@@ -49,6 +49,49 @@ export interface MaterialRow {
   filename?: string;
   full_text: string;
   created_at: number;
+  course_id?: number;      // FK → courses (if teacher-assigned)
+}
+
+export interface CourseRow {
+  id?: number;
+  title: string;           // "Yurak anatomiyasi kursi"
+  subject: string;         // "Anatomiya"
+  description?: string;
+  teacher_name: string;
+  created_at: number;
+  is_active: number;       // 1 yoki 0 (Dexie indexed booleans)
+}
+
+export interface LessonRow {
+  id?: number;
+  course_id: number;       // FK → courses
+  title: string;           // "Dars 1: Yurak kameralari"
+  topic: string;           // AI generation uchun mavzu
+  order_index: number;
+  description?: string;
+  created_at: number;
+}
+
+export interface AssignmentRow {
+  id?: number;
+  course_id: number;
+  lesson_id: number;       // FK → lessons
+  material_id: number;     // FK → materials
+  title: string;
+  type: 'flashcards' | 'quiz' | 'mindmap' | 'podcast' | 'patient' | 'presentation' | 'clinical';
+  content_json: string;    // JSON.stringify(generated content)
+  assigned_at: number;
+  order_index: number;
+}
+
+export interface StudentProgressRow {
+  id?: number;
+  assignment_id: number;
+  status: 'not_started' | 'in_progress' | 'completed';
+  started_at?: number;
+  completed_at?: number;
+  quiz_score?: number;     // 0-100
+  cards_studied?: number;
 }
 
 export interface ChunkRow {
@@ -132,6 +175,10 @@ class MedAIDB extends Dexie {
   mastery!: Table<MasteryRow, number>;
   recommendations!: Table<RecommendationRow, number>;
   user_stats!: Table<UserStatsRow, string>;
+  courses!: Table<CourseRow, number>;
+  lessons!: Table<LessonRow, number>;
+  assignments!: Table<AssignmentRow, number>;
+  student_progress!: Table<StudentProgressRow, number>;
 
   constructor() {
     super('medai');
@@ -146,6 +193,19 @@ class MedAIDB extends Dexie {
       mastery: '++id, &concept, mastery, last_seen',
       recommendations: '++id, type, created_at, consumed',
       user_stats: '&id',
+    });
+    this.version(2).stores({
+      decks: '++id, subject, topic, created_at, assignment_id, course_id',
+      materials: '++id, type, created_at, course_id',
+      courses: '++id, subject, is_active, created_at',
+      assignments: '++id, course_id, material_id, type, assigned_at',
+      student_progress: '++id, assignment_id, status',
+    });
+    this.version(3).stores({
+      // Assignments'ga lesson_id index qo'shiladi
+      assignments: '++id, course_id, lesson_id, material_id, type, assigned_at',
+      // Yangi lessons jadvali
+      lessons: '++id, course_id, order_index, created_at',
     });
   }
 }
@@ -251,4 +311,100 @@ export async function getDailyReviewCount(): Promise<{ due: number; new: number 
   const due = await db.flashcards.where('due').belowOrEqual(now).count();
   const newCards = await db.flashcards.where('state').equals(0).count();
   return { due, new: newCards };
+}
+
+// ─── Course Helpers ──────────────────────────────────────────────────────────
+
+export async function getAssignedCourses(): Promise<CourseRow[]> {
+  return db.courses.where('is_active').equals(1).sortBy('created_at');
+}
+
+export async function getCourseAssignments(courseId: number): Promise<AssignmentRow[]> {
+  return db.assignments.where('course_id').equals(courseId).sortBy('order_index');
+}
+
+export async function getOrCreateProgress(assignmentId: number): Promise<StudentProgressRow> {
+  const existing = await db.student_progress
+    .where('assignment_id').equals(assignmentId).first();
+  if (existing) return existing;
+  const id = await db.student_progress.add({
+    assignment_id: assignmentId,
+    status: 'not_started',
+  });
+  return { id, assignment_id: assignmentId, status: 'not_started' };
+}
+
+export async function markAssignmentStarted(assignmentId: number) {
+  const existing = await db.student_progress
+    .where('assignment_id').equals(assignmentId).first();
+  if (existing) {
+    if (existing.status === 'not_started') {
+      await db.student_progress.update(existing.id!, {
+        status: 'in_progress',
+        started_at: Date.now(),
+      });
+    }
+  } else {
+    await db.student_progress.add({
+      assignment_id: assignmentId,
+      status: 'in_progress',
+      started_at: Date.now(),
+    });
+  }
+}
+
+export async function markAssignmentComplete(
+  assignmentId: number,
+  quizScore?: number,
+  cardsStudied?: number,
+) {
+  const existing = await db.student_progress
+    .where('assignment_id').equals(assignmentId).first();
+  const updates: Partial<StudentProgressRow> = {
+    status: 'completed',
+    completed_at: Date.now(),
+    ...(quizScore !== undefined && { quiz_score: quizScore }),
+    ...(cardsStudied !== undefined && { cards_studied: cardsStudied }),
+  };
+  if (existing) {
+    await db.student_progress.update(existing.id!, updates);
+  } else {
+    await db.student_progress.add({
+      assignment_id: assignmentId,
+      started_at: Date.now(),
+      ...updates,
+    } as StudentProgressRow);
+  }
+}
+
+// ─── Lesson Helpers ──────────────────────────────────────────────────────────
+
+export async function getCourseLessons(courseId: number): Promise<LessonRow[]> {
+  return db.lessons.where('course_id').equals(courseId).sortBy('order_index');
+}
+
+export async function getLessonAssignments(lessonId: number): Promise<AssignmentRow[]> {
+  return db.assignments.where('lesson_id').equals(lessonId).sortBy('order_index');
+}
+
+/** Returns lessons with their assignments nested */
+export async function getCourseStructure(courseId: number) {
+  const lessons = await getCourseLessons(courseId);
+  return Promise.all(
+    lessons.map(async (lesson) => ({
+      lesson,
+      assignments: await getLessonAssignments(lesson.id!),
+    }))
+  );
+}
+
+/** Lesson progress: { completed, total } */
+export async function getLessonProgress(lessonId: number) {
+  const assignments = await getLessonAssignments(lessonId);
+  let completed = 0;
+  for (const a of assignments) {
+    const p = await db.student_progress.where('assignment_id').equals(a.id!).first();
+    if (p?.status === 'completed') completed++;
+  }
+  return { completed, total: assignments.length };
 }

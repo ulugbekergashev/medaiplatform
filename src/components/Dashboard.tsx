@@ -1,250 +1,391 @@
-import { useEffect, useState } from 'react';
-import { Flame, Trophy, Zap, AlertTriangle, RefreshCw, CheckCircle2, PlayCircle, Clock, Sparkles, TrendingUp, Calendar, ChevronRight, Library } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  Flame, Trophy, Zap, BookOpen, Brain, Target, ChevronRight,
+  CheckCircle2, Clock, TrendingUp, Sparkles, BarChart3, GraduationCap,
+} from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
-import { Progress } from './ui/progress';
 import { Badge } from './ui/badge';
 import { Page } from '../App';
-import { Metric, PlanItem, SubjectProgress, Activity } from '../types';
 import { cn } from '../lib/utils';
 import { motion } from 'motion/react';
-import DailyQueue from './DailyQueue';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../lib/db';
+import { db, getDailyReviewCount, getWeakConcepts } from '../lib/db';
+import { useEffect, useState } from 'react';
 
 interface DashboardProps {
   onNavigate: (page: Page) => void;
 }
 
+const MEDICAL_QUOTES = [
+  "Medicina — bu fan va san'atning uyg'unligi.",
+  "Har bir bemor — yangi bir dars.",
+  "Bilim — eng yaxshi dori.",
+  "Shifokor bo'lish — umr bo'yi o'rganishdir.",
+  "Amaliyot — nazariyaning ko'zgusi.",
+];
+
 export default function Dashboard({ onNavigate }: DashboardProps) {
-  const stats = useLiveQuery(() => db.user_stats.get('me'));
+  const stats       = useLiveQuery(() => db.user_stats.get('me'));
+  const courses     = useLiveQuery(() => db.courses.where('is_active').equals(1).toArray());
+  const assignments = useLiveQuery(() => db.assignments.toArray());
+  const progress    = useLiveQuery(() => db.student_progress.toArray());
+  const mastery     = useLiveQuery(() => db.mastery.orderBy('mastery').reverse().limit(5).toArray());
 
-  const metrics: Metric[] = [
-    { label: 'Streak', value: `🔥 ${stats?.streak || 0} kun` },
-    { label: 'Umumiy ball', value: `${stats?.total_xp || 0} / ${((stats?.level || 1) * 1000)} XP` },
-    { label: 'Eng kuchli', value: 'Kardio 87%' },
-    { label: 'Xavf', value: '✓ PAST', status: 'PAST' },
-  ];
+  const [reviewCounts, setReviewCounts] = useState({ due: 0, new: 0 });
+  const [weakConcepts, setWeakConcepts] = useState<{ concept: string; mastery: number }[]>([]);
+  const [todayReviews, setTodayReviews] = useState(0);
 
-  const plan: PlanItem[] = [
-    { time: '09:00', title: 'Anatomiya kartalar', duration: '20 daq', status: 'completed', type: 'flashcards' },
-    { time: '09:20', title: 'Virtual bemor — kardio', duration: '30 daq', status: 'active', type: 'vp' },
-    { time: '09:50', title: 'Farmakologiya zaif mavzu', duration: '15 daq', status: 'pending', type: 'subject' },
-    { time: '10:05', title: 'Ertangi darsga tayyorlov', duration: '10 daq', status: 'pending', type: 'prep' },
-  ];
+  useEffect(() => {
+    (async () => {
+      const c = await getDailyReviewCount();
+      setReviewCounts(c);
+      const w = await getWeakConcepts(4);
+      setWeakConcepts(w.map(x => ({ concept: x.concept, mastery: x.mastery })));
+      const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+      setTodayReviews(await db.reviews.where('reviewed_at').above(dayStart.getTime()).count());
+    })();
+  }, []);
 
-  const subjects: SubjectProgress[] = [
-    { name: 'Anatomiya', progress: 82 },
-    { name: 'Fiziologiya', progress: 61 },
-    { name: 'Biokimyo', progress: 54 },
-    { name: 'Patologiya', progress: 43, warning: true },
-    { name: 'Farmakologiya', progress: 33, warning: true },
-  ];
+  // Derived stats
+  const totalAssignments  = assignments?.length ?? 0;
+  const completedCount    = progress?.filter(p => p.status === 'completed').length ?? 0;
+  const inProgressCount   = progress?.filter(p => p.status === 'in_progress').length ?? 0;
+  const overallPct        = totalAssignments > 0 ? Math.round((completedCount / totalAssignments) * 100) : 0;
+  const dueTotal          = reviewCounts.due + reviewCounts.new;
+  const xp                = stats?.total_xp ?? 0;
+  const level             = stats?.level ?? 1;
+  const streak            = stats?.streak ?? 0;
+  const xpInLevel         = xp % 1000;
+  const xpNeeded          = 1000;
+  const quote             = MEDICAL_QUOTES[new Date().getDay() % MEDICAL_QUOTES.length];
 
-  const activities: Activity[] = [
-    { time: 'Bugun', title: 'Virtual bemor #12 — Kardio', details: '74/100' },
-    { time: 'Kecha', title: 'Kartalar — 15 ta', details: '87% to\'g\'ri' },
-    { time: '3 kun oldin', title: 'Podcast — Beta-blokerlar', details: 'Tinglandi' },
-  ];
+  // Course progress
+  const courseProgress = (courses ?? []).map(course => {
+    const courseAssignments = (assignments ?? []).filter(a => a.course_id === course.id);
+    const courseCompleted   = courseAssignments.filter(a =>
+      progress?.some(p => p.assignment_id === a.id && p.status === 'completed')
+    ).length;
+    const pct = courseAssignments.length > 0
+      ? Math.round((courseCompleted / courseAssignments.length) * 100)
+      : 0;
+    return { ...course, total: courseAssignments.length, completed: courseCompleted, pct };
+  });
 
   return (
-    <div className="space-y-12 max-w-[1400px] mx-auto py-6">
-      {/* Header Welcome */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 px-2">
-        <div className="space-y-1">
-          <h1 className="text-4xl font-black text-white tracking-tight flex items-center gap-3">
-            Xush kelibsiz, Doktor! <Sparkles className="w-8 h-8 text-med-yellow animate-pulse" />
+    <div className="space-y-6 max-w-[1400px] mx-auto py-4 pb-20">
+
+      {/* ── Header ── */}
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-black text-white flex items-center gap-2">
+            Boshqaruv paneli <Sparkles className="w-5 h-5 text-med-yellow" />
           </h1>
-          <p className="text-text-3 font-bold uppercase tracking-widest text-sm">Sizning shaxsiy tibbiy o'quv kabinetingiz</p>
+          <p className="text-xs text-text-3 mt-1 italic">"{quote}"</p>
         </div>
-        <div className="flex items-center gap-4">
-          <Badge variant="outline" className="px-5 py-2 rounded-xl bg-white/5 border-white/10 text-text-3 font-black space-x-2">
-            <Calendar className="w-4 h-4" /> <span>13-Aprel, 2024</span>
-          </Badge>
-          <div className="w-12 h-12 rounded-2xl bg-med-blue/10 flex items-center justify-center border border-med-blue/20">
-            <TrendingUp className="w-6 h-6 text-med-blue" />
-          </div>
-        </div>
+        <Badge variant="outline" className="bg-white/5 border-white/10 text-text-3 text-xs font-bold px-3 py-1.5 shrink-0">
+          Daraja {level}
+        </Badge>
       </div>
 
-      {/* Metrics Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        {metrics.map((metric, i) => (
-          <motion.div
-            key={i}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.1 }}
-          >
-            <Card className="bg-white/[0.02] border-white/5 backdrop-blur-xl hover:border-white/10 transition-all group overflow-hidden relative">
-              <div className="absolute top-0 right-0 w-24 h-24 bg-white/5 rounded-full -mr-12 -mt-12 blur-2xl group-hover:bg-med-blue/5 transition-colors" />
-              <CardContent className="p-8 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className={cn(
-                    "w-12 h-12 rounded-2xl flex items-center justify-center transition-transform group-hover:scale-110 shadow-lg",
-                    metric.label === 'Streak' ? "bg-orange-500/10 text-orange-500 shadow-orange-500/10" :
-                    metric.label === 'Umumiy ball' ? "bg-yellow-500/10 text-yellow-500 shadow-yellow-500/10" :
-                    metric.label === 'Eng kuchli' ? "bg-blue-500/10 text-blue-500 shadow-blue-500/10" : "bg-med-green/10 text-med-green shadow-med-green/10"
-                  )}>
-                    {metric.label === 'Streak' && <Flame className="w-6 h-6" />}
-                    {metric.label === 'Umumiy ball' && <Trophy className="w-6 h-6" />}
-                    {metric.label === 'Eng kuchli' && <Zap className="w-6 h-6" />}
-                    {metric.label === 'Xavf' && <AlertTriangle className="w-6 h-6" />}
+      {/* ── Top stat cards ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          {
+            icon: Flame, color: 'text-orange-400', bg: 'bg-orange-400/10',
+            label: 'Streak', value: `${streak} kun`,
+            sub: streak > 0 ? "Davom eting!" : "Bugun boshlang",
+          },
+          {
+            icon: Trophy, color: 'text-med-yellow', bg: 'bg-med-yellow/10',
+            label: 'Umumiy XP', value: xp.toLocaleString(),
+            sub: `${xpInLevel}/${xpNeeded} keyingi daraja`,
+          },
+          {
+            icon: CheckCircle2, color: 'text-med-green', bg: 'bg-med-green/10',
+            label: 'Bajarilgan', value: `${completedCount}`,
+            sub: `${totalAssignments} ta topshiriqdan`,
+          },
+          {
+            icon: Brain, color: 'text-med-purple', bg: 'bg-med-purple/10',
+            label: 'Takrorlash', value: `${dueTotal}`,
+            sub: dueTotal > 0 ? `${reviewCounts.due} muddatli, ${reviewCounts.new} yangi` : "Hammasi tayyor!",
+          },
+        ].map((item, i) => {
+          const Icon = item.icon;
+          return (
+            <motion.div key={i} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
+              <Card className="bg-white/[0.02] border-white/5 hover:border-white/10 transition-all">
+                <CardContent className="p-5 space-y-3">
+                  <div className={cn('w-9 h-9 rounded-xl flex items-center justify-center', item.bg)}>
+                    <Icon className={cn('w-4.5 h-4.5', item.color)} />
                   </div>
-                  <Badge className="bg-white/5 text-[10px] font-black text-text-3 border-white/5">+12%</Badge>
-                </div>
-                <div>
-                  <p className="text-[10px] font-black text-text-3 uppercase tracking-[0.2em] mb-1">{metric.label}</p>
-                  <div className={cn(
-                    "text-3xl font-black",
-                    metric.status === 'PAST' && "text-med-green",
-                    metric.status === 'O\'RTA' && "text-med-yellow",
-                    metric.status === 'YUQORI' && "text-med-red animate-pulse"
-                  )}>
-                    {metric.value}
+                  <div>
+                    <p className="text-[10px] font-black text-text-3 uppercase tracking-widest">{item.label}</p>
+                    <p className="text-2xl font-black text-white mt-0.5">{item.value}</p>
+                    <p className="text-[11px] text-text-3 mt-0.5">{item.sub}</p>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
-          </motion.div>
-        ))}
+                </CardContent>
+              </Card>
+            </motion.div>
+          );
+        })}
       </div>
 
-      {/* Daily Queue (FSRS) */}
-      <DailyQueue onNavigate={onNavigate} />
-
-      {/* AI Plan */}
-      <Card className="bg-white/[0.02] border-white/5 overflow-hidden shadow-[0_50px_100px_-20px_rgba(0,0,0,0.5)] rounded-[3.5rem]">
-        <CardHeader className="flex flex-row items-center justify-between py-10 px-12 bg-gradient-to-r from-med-blue/10 to-transparent border-b border-white/5">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-[1.2rem] bg-med-blue flex items-center justify-center shadow-2xl shadow-med-blue/40">
-              <Sparkles className="w-7 h-7 text-white" />
+      {/* ── XP Progress bar ── */}
+      <Card className="bg-white/[0.02] border-white/5">
+        <CardContent className="p-4">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+              <Zap className="w-4 h-4 text-med-yellow" />
+              <span className="text-xs font-black text-text-2 uppercase tracking-widest">Daraja {level} → {level + 1}</span>
             </div>
-            <div>
-              <CardTitle className="text-2xl font-black text-white">Bugungi Strategik Reja</CardTitle>
-              <p className="text-[10px] font-black text-text-3 uppercase tracking-widest mt-1">AI Optimized Study Path</p>
-            </div>
+            <span className="text-xs font-bold text-text-3">{xpInLevel} / {xpNeeded} XP</span>
           </div>
-          <Button variant="ghost" className="text-text-3 hover:text-white flex items-center gap-2 text-xs font-black uppercase tracking-widest transition-all">
-            <RefreshCw className="w-4 h-4" />
-            Yangilash
-          </Button>
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="divide-y divide-white/5">
-            {plan.map((item, i) => (
-              <motion.div 
-                key={i} 
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: i * 0.1 + 0.4 }}
-                className="flex items-center justify-between p-10 hover:bg-white/[0.02] transition-all group"
-              >
-                <div className="flex items-center gap-10">
-                  <div className="w-20 text-sm text-text-3 font-black tracking-widest">{item.time}</div>
-                  <div className={cn(
-                    "w-4 h-4 rounded-full ring-8 transition-all duration-500",
-                    item.status === 'completed' ? "bg-med-green ring-med-green/10" : 
-                    item.status === 'active' ? "bg-med-blue ring-med-blue/10 animate-pulse shadow-[0_0_15px_rgba(59,130,246,0.5)]" : 
-                    "bg-white/10 ring-white/5"
-                  )}></div>
-                  <div className="space-y-1">
-                    <div className={cn(
-                      "text-xl font-bold transition-all",
-                      item.status === 'completed' ? "text-text-3 line-through" : "text-white"
-                    )}>
-                      {item.title}
-                    </div>
-                    <div className="flex items-center gap-3 text-[10px] font-black text-text-3 uppercase tracking-widest">
-                      <Clock className="w-3.5 h-3.5" />
-                      {item.duration}
-                    </div>
-                  </div>
-                </div>
-                <div>
-                  {item.status === 'completed' ? (
-                    <div className="flex items-center gap-2 text-med-green text-xs font-black uppercase tracking-widest bg-med-green/10 px-6 py-3 rounded-2xl border border-med-green/20">
-                      <CheckCircle2 className="w-4 h-4" />
-                      Bajarildi
-                    </div>
-                  ) : (
-                    <Button 
-                      onClick={() => onNavigate(item.type === 'vp' ? 'vp' : 'learn')}
-                      className="flex items-center gap-3 bg-med-blue hover:bg-blue-600 text-[#020617] px-8 h-14 rounded-2xl text-sm font-black uppercase tracking-widest shadow-2xl shadow-med-blue/30 transition-all active:scale-90"
-                    >
-                      <PlayCircle className="w-5 h-5 fill-current" />
-                      Boshlash
-                    </Button>
-                  )}
-                </div>
-              </motion.div>
-            ))}
+          <div className="h-2 bg-white/5 rounded-full overflow-hidden">
+            <motion.div
+              className="h-full bg-gradient-to-r from-med-yellow to-med-blue rounded-full"
+              initial={{ width: 0 }}
+              animate={{ width: `${(xpInLevel / xpNeeded) * 100}%` }}
+              transition={{ duration: 1, ease: 'easeOut' }}
+            />
           </div>
         </CardContent>
       </Card>
 
-      {/* Bottom Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-8 px-2 pb-20">
-        {/* Progress */}
-        <Card className="lg:col-span-3 bg-white/[0.02] border-white/5 rounded-[3rem] p-4">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="text-xl font-black text-white">Akademik Progress</CardTitle>
-            <Library className="w-5 h-5 text-text-3" />
-          </CardHeader>
-          <CardContent className="space-y-8 pt-6">
-            {subjects.map((subject, i) => (
-              <div 
-                key={i} 
-                className="space-y-3 cursor-pointer group"
-                onClick={() => onNavigate('learn')}
-              >
-                <div className="flex justify-between text-xs font-bold uppercase tracking-widest">
-                  <span className="text-text-2 group-hover:text-white transition-colors">{subject.name}</span>
-                  <div className="flex items-center gap-2">
-                    {subject.warning && <AlertTriangle className="w-4 h-4 text-med-red animate-pulse" />}
-                    <span className={cn("font-black text-sm", subject.warning ? "text-med-red" : "text-white")}>
-                      {subject.progress}%
-                    </span>
+      {/* ── Main grid ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        {/* ── Kurslar progress ── */}
+        <div className="lg:col-span-2 space-y-4">
+          <Card className="bg-white/[0.02] border-white/5">
+            <CardHeader className="pb-3 pt-5 px-5 flex flex-row items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-med-blue" />
+                <CardTitle className="text-sm font-black text-white">Kurslar holati</CardTitle>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => onNavigate('courses')}
+                className="text-xs text-text-3 hover:text-white h-7 gap-1">
+                Barchasi <ChevronRight className="w-3 h-3" />
+              </Button>
+            </CardHeader>
+            <CardContent className="px-5 pb-5 space-y-4">
+              {courseProgress.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-10 space-y-3 text-center">
+                  <GraduationCap className="w-10 h-10 text-text-3/30" />
+                  <div>
+                    <p className="text-sm font-bold text-text-2">Hali kurs yo'q</p>
+                    <p className="text-xs text-text-3 mt-0.5">O'qituvchi kurs tayinlashini kuting</p>
                   </div>
                 </div>
-                <div className="h-2.5 bg-white/5 rounded-full overflow-hidden p-0.5 border border-white/5">
-                  <motion.div 
-                    initial={{ width: 0 }}
-                    animate={{ width: `${subject.progress}%` }}
-                    transition={{ duration: 1, delay: i * 0.1 }}
-                    className={cn(
-                      "h-full rounded-full shadow-lg",
-                      subject.progress > 70 ? "bg-med-blue shadow-med-blue/20" : subject.progress > 40 ? "bg-med-yellow shadow-med-yellow/20" : "bg-med-red shadow-med-red/20"
-                    )}
-                  />
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
+              ) : (
+                courseProgress.map((course, i) => (
+                  <motion.div key={course.id}
+                    initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.08 }}
+                    onClick={() => onNavigate('courses')}
+                    className="group cursor-pointer space-y-2 p-3 rounded-xl hover:bg-white/[0.03] transition-all border border-transparent hover:border-white/5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className={cn("w-2 h-2 rounded-full shrink-0",
+                          course.pct === 100 ? "bg-med-green" : course.pct > 0 ? "bg-med-blue animate-pulse" : "bg-white/20")} />
+                        <p className="text-sm font-bold text-text-1 group-hover:text-white transition-colors truncate">
+                          {course.title}
+                        </p>
+                        <Badge variant="outline" className="text-[9px] border-white/10 text-text-3 shrink-0">
+                          {course.subject}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 ml-2">
+                        <span className="text-xs font-black text-text-3">{course.completed}/{course.total}</span>
+                        <span className={cn("text-xs font-black",
+                          course.pct === 100 ? "text-med-green" : course.pct > 50 ? "text-med-blue" : "text-text-3")}>
+                          {course.pct}%
+                        </span>
+                      </div>
+                    </div>
+                    <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+                      <motion.div
+                        className={cn("h-full rounded-full", course.pct === 100 ? "bg-med-green" : "bg-med-blue")}
+                        initial={{ width: 0 }}
+                        animate={{ width: `${course.pct}%` }}
+                        transition={{ duration: 0.8, delay: i * 0.1 }}
+                      />
+                    </div>
+                  </motion.div>
+                ))
+              )}
+            </CardContent>
+          </Card>
 
-        {/* Activity */}
-        <Card className="lg:col-span-2 bg-white/[0.02] border-white/5 rounded-[3rem] p-4">
-          <CardHeader>
-            <CardTitle className="text-xl font-black text-white">So'nggi Faollik</CardTitle>
-          </CardHeader>
-          <CardContent className="pt-6">
-            <div className="space-y-10 relative before:absolute before:left-[11px] before:top-2 before:bottom-2 before:w-[2px] before:bg-white/5">
-              {activities.map((activity, i) => (
-                <div key={i} className="relative pl-12 group cursor-pointer">
-                  <div className="absolute left-0 top-1.5 w-6 h-6 rounded-full bg-[#020617] border-4 border-med-blue group-hover:scale-125 transition-all shadow-[0_0_10px_rgba(59,130,246,0.3)]"></div>
-                  <p className="text-[10px] font-black text-text-3 uppercase tracking-widest mb-1">{activity.time}</p>
-                  <p className="text-lg font-bold text-white group-hover:text-med-blue transition-colors leading-tight">{activity.title}</p>
-                  <p className="text-xs font-medium text-text-3 mt-1">{activity.details}</p>
+          {/* ── Overall progress ── */}
+          <div className="grid grid-cols-3 gap-3">
+            {[
+              { label: "Bajarilgan", value: completedCount, color: "text-med-green", bg: "bg-med-green/10", icon: CheckCircle2 },
+              { label: "Jarayonda", value: inProgressCount, color: "text-med-blue",  bg: "bg-med-blue/10",  icon: Clock },
+              { label: "Umumiy",    value: totalAssignments, color: "text-text-2",   bg: "bg-white/5",      icon: BarChart3 },
+            ].map((s, i) => {
+              const Icon = s.icon;
+              return (
+                <Card key={i} className="bg-white/[0.02] border-white/5">
+                  <CardContent className="p-4 flex items-center gap-3">
+                    <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center shrink-0", s.bg)}>
+                      <Icon className={cn("w-4 h-4", s.color)} />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-text-3 uppercase">{s.label}</p>
+                      <p className={cn("text-xl font-black", s.color)}>{s.value}</p>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* ── Right column ── */}
+        <div className="space-y-4">
+
+          {/* ── Takrorlash (FSRS) ── */}
+          <Card className={cn("border transition-all",
+            dueTotal > 0 ? "bg-med-blue/[0.04] border-med-blue/20" : "bg-white/[0.02] border-white/5")}>
+            <CardContent className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Brain className={cn("w-4 h-4", dueTotal > 0 ? "text-med-blue" : "text-text-3")} />
+                  <p className="text-sm font-black text-white">Bugungi takrorlash</p>
                 </div>
-              ))}
+                {dueTotal > 0 && (
+                  <Badge className="bg-med-blue text-black text-xs font-black px-2 py-0.5">{dueTotal}</Badge>
+                )}
+              </div>
+
+              {dueTotal > 0 ? (
+                <>
+                  <div className="space-y-2">
+                    <div className="flex justify-between text-xs text-text-3">
+                      <span>Bugun bajarildi</span>
+                      <span className="font-bold text-text-1">{todayReviews} ta</span>
+                    </div>
+                    <div className="flex justify-between text-xs text-text-3">
+                      <span>Muddatli kartalar</span>
+                      <span className="font-bold text-med-red">{reviewCounts.due}</span>
+                    </div>
+                    <div className="flex justify-between text-xs text-text-3">
+                      <span>Yangi kartalar</span>
+                      <span className="font-bold text-med-blue">{reviewCounts.new}</span>
+                    </div>
+                  </div>
+                  <Button onClick={() => onNavigate('dashboard')}
+                    className="w-full h-9 bg-med-blue hover:bg-blue-600 rounded-xl font-bold text-xs flex items-center gap-2">
+                    <Brain className="w-3.5 h-3.5" /> Takrorlashni boshlash
+                  </Button>
+                </>
+              ) : (
+                <div className="text-center py-2 space-y-1">
+                  <CheckCircle2 className="w-8 h-8 text-med-green mx-auto" />
+                  <p className="text-xs text-text-3">Bugungi takrorlash tugadi!</p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* ── Zaif mavzular ── */}
+          {weakConcepts.length > 0 && (
+            <Card className="bg-white/[0.02] border-white/5">
+              <CardContent className="p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Target className="w-4 h-4 text-med-red" />
+                  <p className="text-sm font-black text-white">Zaif mavzular</p>
+                </div>
+                <div className="space-y-2">
+                  {weakConcepts.map((w, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs text-text-2 truncate">{w.concept}</p>
+                        <div className="h-1 bg-white/5 rounded-full overflow-hidden mt-1">
+                          <div className={cn("h-full rounded-full",
+                            w.mastery > 0.6 ? "bg-med-green" : w.mastery > 0.3 ? "bg-med-yellow" : "bg-med-red")}
+                            style={{ width: `${Math.round(w.mastery * 100)}%` }} />
+                        </div>
+                      </div>
+                      <span className={cn("text-[10px] font-black shrink-0",
+                        w.mastery > 0.6 ? "text-med-green" : w.mastery > 0.3 ? "text-med-yellow" : "text-med-red")}>
+                        {Math.round(w.mastery * 100)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* ── Tez harakatlar ── */}
+          <Card className="bg-white/[0.02] border-white/5">
+            <CardContent className="p-5 space-y-2">
+              <p className="text-xs font-black text-text-3 uppercase tracking-widest mb-3">Tez harakatlar</p>
+              {[
+                { label: "Kurslarga o'tish", icon: BookOpen, page: 'courses' as Page, color: "text-med-blue" },
+                { label: "Tahlillarni ko'rish", icon: TrendingUp, page: 'analytics' as Page, color: "text-med-green" },
+              ].map((item, i) => {
+                const Icon = item.icon;
+                return (
+                  <button key={i} onClick={() => onNavigate(item.page)}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.04] border border-transparent hover:border-white/5 transition-all text-left group">
+                    <Icon className={cn("w-4 h-4 shrink-0", item.color)} />
+                    <span className="text-xs font-bold text-text-2 group-hover:text-text-1 transition-colors">{item.label}</span>
+                    <ChevronRight className="w-3 h-3 text-text-3 ml-auto" />
+                  </button>
+                );
+              })}
+            </CardContent>
+          </Card>
+
+          {/* ── Mastery top ── */}
+          {mastery && mastery.length > 0 && (
+            <Card className="bg-white/[0.02] border-white/5">
+              <CardContent className="p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-med-yellow" />
+                  <p className="text-sm font-black text-white">Eng kuchli mavzular</p>
+                </div>
+                <div className="space-y-1.5">
+                  {mastery.slice(0, 4).map((m, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <span className="text-[10px] font-black text-text-3 w-4">{i + 1}</span>
+                      <p className="text-xs text-text-2 flex-1 truncate">{m.concept}</p>
+                      <span className="text-[10px] font-black text-med-green">{Math.round(m.mastery * 100)}%</span>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      </div>
+
+      {/* ── FSRS Daily Queue widget ── */}
+      {dueTotal > 0 && (
+        <Card className="bg-med-blue/[0.03] border-med-blue/15">
+          <CardContent className="p-5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-med-blue/15 rounded-xl flex items-center justify-center">
+                <Brain className="w-5 h-5 text-med-blue" />
+              </div>
+              <div>
+                <p className="text-sm font-black text-white">Spaced Repetition navbati</p>
+                <p className="text-xs text-text-3">
+                  {reviewCounts.due} muddatli + {reviewCounts.new} yangi karta kutmoqda
+                </p>
+              </div>
             </div>
-            <Button variant="ghost" className="w-full mt-12 py-6 rounded-2xl border border-white/5 text-[10px] font-black uppercase tracking-widest text-text-3 hover:text-white hover:bg-white/5">
-              To'liq o'tmishni ko'rish <ChevronRight className="w-3.5 h-3.5 ml-2" />
+            <Button onClick={() => onNavigate('dashboard')}
+              className="bg-med-blue hover:bg-blue-600 rounded-xl px-5 h-9 font-bold text-xs shrink-0 flex items-center gap-2">
+              Boshlash <ChevronRight className="w-3.5 h-3.5" />
             </Button>
           </CardContent>
         </Card>
-      </div>
+      )}
+
     </div>
   );
 }

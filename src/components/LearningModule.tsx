@@ -25,7 +25,7 @@ import { ingestFile } from '../services/ingest';
 import GenerationOptionsModal from './GenerationOptionsModal';
 import { GenerationConfig } from '../types';
 
-type Tool = 'flashcards' | 'quiz' | 'mindmap' | 'podcast' | 'patient' | 'overview';
+type Tool = 'flashcards' | 'quiz' | 'mindmap' | 'podcast' | 'patient' | 'overview' | 'slides';
 
 interface LearningModuleProps {
   initialTopic?: string;
@@ -58,7 +58,7 @@ export default function LearningModule({ initialTopic }: LearningModuleProps) {
   useEffect(() => {
     if (initialTopic && !data && !isLoading) {
       setTopic(initialTopic);
-      setTimeout(() => handleGenerate(initialTopic), 100);
+      setTimeout(() => handleGenerateClick(initialTopic), 100);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTopic]);
@@ -409,7 +409,7 @@ export default function LearningModule({ initialTopic }: LearningModuleProps) {
                          <div className="w-14 h-14 rounded-2xl bg-med-blue flex items-center justify-center shadow-[0_0_40px_rgba(59,130,246,0.3)]">
                             <Sparkles className="w-7 h-7 text-white" />
                          </div>
-                         <Badge segment="top" className="bg-white/5 text-text-3 border-white/10 px-6 py-2 rounded-xl backdrop-blur-xl text-xs font-black uppercase tracking-[0.2em]">Konspektiv Tahlil</Badge>
+                         <Badge className="bg-white/5 text-text-3 border-white/10 px-6 py-2 rounded-xl backdrop-blur-xl text-xs font-black uppercase tracking-[0.2em]">Konspektiv Tahlil</Badge>
                       </div>
 
                       <div className="space-y-4">

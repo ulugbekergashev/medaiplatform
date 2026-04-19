@@ -72,22 +72,20 @@ export async function callAI<T = any>(req: RouterCall): Promise<T | string> {
   if (!OPENROUTER_KEY) throw new Error('OPENROUTER_API_KEY missing');
   checkBudget(req.tier);
 
+  // Inject schema description into last user message so Gemini understands the shape
+  const messages = req.messages.map(m => ({ role: m.role === 'system' ? 'system' : m.role, content: m.content }));
+  if (req.schema) {
+    const schemaHint = `\n\nFAQAT quyidagi JSON strukturasida javob bering (boshqa hech narsa qo'shmang):\n${JSON.stringify(req.schema, null, 2)}`;
+    const last = messages[messages.length - 1];
+    messages[messages.length - 1] = { ...last, content: last.content + schemaHint };
+  }
+
   const body: any = {
-    messages: req.messages.map(m => ({ role: m.role === 'system' ? 'system' : m.role, content: m.content })),
+    messages,
     temperature: req.temperature ?? (req.tier === 'fast' ? 0.4 : 0.2),
   };
+  if (req.schema) body.response_format = { type: 'json_object' };
   if (req.maxTokens) body.max_tokens = req.maxTokens;
-
-  if (req.schema) {
-    body.response_format = {
-      type: 'json_schema',
-      json_schema: {
-        name: req.schemaName || 'response',
-        strict: true,
-        schema: req.schema,
-      },
-    };
-  }
 
   let data: any;
   try {

@@ -11,26 +11,31 @@ import Dashboard from './components/Dashboard';
 import LearningModule from './components/LearningModule';
 import VirtualPatientModule from './components/VirtualPatientModule';
 import AcademicPanel from './components/AcademicPanel';
+import CohortView from './components/CohortView';
 import KnowledgeMap from './components/KnowledgeMap';
 import Analytics from './components/Analytics';
 import ProfessorPanel from './components/ProfessorPanel';
 import Library from './components/Library';
+import CoursesListPage from './components/CoursesListPage';
+import CourseView from './components/CourseView';
+import LessonView from './components/LessonView';
 
-export type Page = 'dashboard' | 'learn' | 'vp' | 'library' | 'kg' | 'analytics' | 'cohort' | 'alerts' | 'pulse' | 'professor';
+export type Page = 'dashboard' | 'learn' | 'vp' | 'library' | 'kg' | 'analytics' | 'cohort' | 'alerts' | 'pulse' | 'professor' | 'courses' | 'course' | 'lesson';
 export type Role = 'student' | 'instructor';
 
 export default function App() {
-  const [currentPage, setCurrentPage] = useState<Page>('dashboard');
+  const [currentPage, setCurrentPage] = useState<Page>('courses');
   const [role, setRole] = useState<Role>('student');
   const [learningTopic, setLearningTopic] = useState<string>('');
+  const [activeCourseId, setActiveCourseId] = useState<number | null>(null);
+  const [activeLessonId, setActiveLessonId] = useState<number | null>(null);
 
-  const navigateTo = (page: string, topic?: string) => {
+  const navigateTo = (page: string, topic?: string, courseId?: number, lessonId?: number) => {
     setCurrentPage(page as Page);
-    if (topic) {
-      setLearningTopic(topic);
-    } else {
-      setLearningTopic('');
-    }
+    if (topic) setLearningTopic(topic);
+    else setLearningTopic('');
+    if (courseId !== undefined) setActiveCourseId(courseId);
+    if (lessonId !== undefined) setActiveLessonId(lessonId);
   };
 
   const handleToggleRole = () => {
@@ -39,7 +44,7 @@ export default function App() {
     if (next === 'instructor') {
       setCurrentPage('professor');
     } else {
-      setCurrentPage('dashboard');
+      setCurrentPage('courses');
     }
   };
 
@@ -60,6 +65,9 @@ export default function App() {
       case 'cohort':
       case 'alerts':
       case 'pulse':
+        if (role === 'student' && currentPage === 'cohort') {
+          return <CohortView onNavigate={navigateTo} />;
+        }
         return <AcademicPanel initialTab={currentPage} />;
       case 'professor':
         return (
@@ -68,6 +76,40 @@ export default function App() {
               setRole('student');
               setCurrentPage('dashboard');
             }}
+          />
+        );
+      case 'courses':
+        return (
+          <CoursesListPage
+            onSelectCourse={(id) => navigateTo('course', undefined, id)}
+            onGoToProfessor={() => {
+              setRole('instructor');
+              setCurrentPage('professor');
+            }}
+          />
+        );
+      case 'course':
+        return activeCourseId ? (
+          <CourseView
+            courseId={activeCourseId}
+            onBack={() => setCurrentPage('courses')}
+            onSelectLesson={(lessonId) => navigateTo('lesson', undefined, activeCourseId, lessonId)}
+          />
+        ) : (
+          <CoursesListPage
+            onSelectCourse={(id) => navigateTo('course', undefined, id)}
+          />
+        );
+      case 'lesson':
+        return activeLessonId && activeCourseId ? (
+          <LessonView
+            lessonId={activeLessonId}
+            courseId={activeCourseId}
+            onBack={() => navigateTo('course', undefined, activeCourseId)}
+          />
+        ) : (
+          <CoursesListPage
+            onSelectCourse={(id) => navigateTo('course', undefined, id)}
           />
         );
       default:

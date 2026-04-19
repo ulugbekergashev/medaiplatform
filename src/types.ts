@@ -114,3 +114,71 @@ export interface Activity {
   title: string;
   details: string;
 }
+
+// ─── Klinik Fikrlash Trenajyori ───────────────────────────────────────────────
+
+export type LabCategory = 'qon' | 'siydik' | 'biokimyo' | 'koagulologiya' | 'gormonal';
+export type ImagingType  = 'rentgen' | 'ekg' | 'uzi' | 'kt' | 'mri';
+
+export interface LabTest {
+  name: string;           // "Umumiy qon tahlili"
+  category: LabCategory;
+  results: { param: string; value: string; unit: string; normal: string; flag?: 'H' | 'L' | 'CR' }[];
+}
+
+export interface ImagingResult {
+  type: ImagingType;
+  description: string;    // AI tomonidan yaratilgan tavsif
+  findings: string[];     // asosiy topilmalar
+  svg_hint?: string;      // oddiy SVG diagram (optional)
+}
+
+export interface ClinicalCase {
+  // Bemor ma'lumotlari
+  patient: {
+    name: string;
+    age: number;
+    gender: 'Erkak' | 'Ayol';
+    occupation: string;
+    complaint: string;          // asosiy shikoyat
+    history: string;            // kasallik tarixi
+    past_history: string;       // o'tgan kasalliklar
+    allergies: string;
+    vitals: {
+      bp: string;               // "130/80 mmHg"
+      pulse: string;            // "88 ur/min"
+      temp: string;             // "37.2 °C"
+      rr: string;               // "18/min"
+      spo2: string;             // "97%"
+      weight: string;
+    };
+  };
+
+  // Yashirin diagnoz (faqat yakunida ochiladi)
+  hidden_diagnosis: string;
+  diagnosis_icd: string;        // "K74.6"
+
+  // Differentsial diagnozlar (to'g'ri + 2 noto'g'ri)
+  ddx_options: string[];
+
+  // Laboratoriya testlari (AI oldindan yaratadi, so'ralganda beriladi)
+  available_labs:    LabTest[];
+  available_imaging: ImagingResult[];
+
+  // Baholash rubrikasi
+  rubric: {
+    anamnez:      number;   // max ball
+    fizikmuoyana: number;
+    tekshiruvlar: number;
+    diagnoz:      number;
+    davolash:     number;
+  };
+
+  // Davolash protokoli (yakunida ko'rsatiladi)
+  treatment_plan: string[];
+
+  // Qiyinlik
+  difficulty: 1 | 2 | 3;   // 1=oson, 2=o'rta, 3=qiyin
+  specialty: string;         // "Terapiya", "Jarrohlik"...
+  learning_objectives: string[];
+}

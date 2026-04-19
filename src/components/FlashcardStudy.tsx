@@ -302,13 +302,10 @@ export default function FlashcardStudy({ cards, cardIds, concept, onComplete, on
           animate={{ opacity: 1, x: 0, scale: 1 }}
           exit={{ opacity: 0, x: direction * -100, scale: 1.1 }}
           transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-          className="relative h-[380px] flip-card cursor-pointer select-none perspective-[3000px] group/card"
+          className={cn("relative h-[380px] flip-card cursor-pointer select-none group/card", isFlipped && 'flipped')}
           onClick={() => setIsFlipped(f => !f)}
         >
-          <div className={cn(
-            'flip-card-inner w-full h-full transition-transform duration-[800ms] preserve-3d cubic-bezier-[0.34,1.56,0.64,1]', 
-            isFlipped && 'flipped'
-          )}>
+          <div className="flip-card-inner w-full h-full">
             <Card className="flip-card-front absolute inset-0 bg-[#0F172A] border-2 border-white/10 rounded-[2.5rem] flex flex-col p-8 shadow-[0_50px_100px_-20px_rgba(0,0,0,0.5)] overflow-hidden backface-hidden group-hover/card:border-med-blue/30 transition-colors">
               <div className="absolute inset-0 bg-gradient-to-br from-med-blue/[0.03] to-transparent" />
               <div className="absolute top-0 right-0 w-64 h-64 bg-med-blue/5 blur-[100px] rounded-full -mr-32 -mt-32" />

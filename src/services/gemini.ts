@@ -1,4 +1,4 @@
-import { Flashcard, MindMap, Podcast, VirtualPatient, Quiz, AudioPodcast } from "../types";
+import { Flashcard, MindMap, Podcast, VirtualPatient, Quiz, AudioPodcast, ClinicalCase, GenerationConfig, Presentation } from "../types";
 import { callAI, type RouterMessage, type Tier } from "./ai-router";
 
 async function callOpenRouter(messages: any[], responseSchema?: any, tier: Tier = 'fast') {
@@ -43,12 +43,14 @@ export const generateFlashcards = async (
   const complexityText = config?.complexity === 'specialist' ? 'mutaxassis (high-level medical specialist) darajasida' : config?.complexity === 'basics' ? 'tibbiyot talabasi (basic science) darajasida' : 'klinik darajada';
   const quantity = config?.depth === 'deep' ? 15 : 8;
 
+  const hintRule = `MUHIM: "hint" maydoni faqat javobga yo'naltiruvchi qisqa maslahat bo'lishi kerak — HECH QACHON to'liq javobni o'z ichiga olmasin. Masalan: "Yurak chiqaruvchi klapanlarni o'ylab ko'ring" kabi. Agar yaxshi hint topolmasangiz, hint maydonini umuman qo'shmang.`;
   const userContent = materialText
-    ? `DIQQAT: Quyidagi berilgan material asosida "${subject}" fanidan "${topic}" bo'yicha ${quantity} ta flashcard yarating. 
-       Qiyinlik darajasi: ${complexityText}. 
+    ? `DIQQAT: Quyidagi berilgan material asosida "${subject}" fanidan "${topic}" bo'yicha ${quantity} ta flashcard yarating.
+       Qiyinlik darajasi: ${complexityText}.
        Fokus: ${config?.focus || 'umumiy'}.
-       Faqat ushbu materialdagi ma'lumotlardan foydalaning.\n\nMaterial:\n${materialText.slice(0, 40000)}\n\nO'zbek tilida.`
-    : `"${subject}" fanidan "${topic}" bo'yicha ${quantity} ta flashcard yarating. Qiyinlik darajasi: ${complexityText}. Fokus: ${config?.focus || 'umumiy'}. Klinik qo'llash va tushunishni sinash kerak. O'zbek tilida.`;
+       Faqat ushbu materialdagi ma'lumotlardan foydalaning.
+       ${hintRule}\n\nMaterial:\n${materialText.slice(0, 40000)}\n\nO'zbek tilida.`
+    : `"${subject}" fanidan "${topic}" bo'yicha ${quantity} ta flashcard yarating. Qiyinlik darajasi: ${complexityText}. Fokus: ${config?.focus || 'umumiy'}. Klinik qo'llash va tushunishni sinash kerak. ${hintRule} O'zbek tilida.`;
 
   const data = await callOpenRouter([
     {
@@ -541,5 +543,137 @@ Ushbu ma'lumotlar asosida 4 ta differentsial tashxis tuzib, har birining ehtimol
   ], schema, 'reason');
 
   return (data as any).ddx as DDxItem[];
+};
+
+// ─── Klinik Fikrlash Trenajyori ──────────────────────────────────────────────
+
+export const generateClinicalCase = async (
+  topic: string,
+  specialty: string,
+  difficulty: 1 | 2 | 3 = 2,
+  materialText?: string,
+): Promise<ClinicalCase> => {
+  const diffLabel = difficulty === 1 ? 'oson (talaba 2-kurs)' : difficulty === 2 ? "o'rta (talaba 4-kurs, klinik)" : 'qiyin (ordinatura/rezidentura darajasi)';
+
+  const schema = {
+    type: 'object',
+    properties: {
+      patient: {
+        type: 'object',
+        properties: {
+          name:         { type: 'string' },
+          age:          { type: 'integer' },
+          gender:       { type: 'string', enum: ['Erkak', 'Ayol'] },
+          occupation:   { type: 'string' },
+          complaint:    { type: 'string' },
+          history:      { type: 'string' },
+          past_history: { type: 'string' },
+          allergies:    { type: 'string' },
+          vitals: {
+            type: 'object',
+            properties: {
+              bp: { type: 'string' }, pulse: { type: 'string' }, temp: { type: 'string' },
+              rr: { type: 'string' }, spo2: { type: 'string' }, weight: { type: 'string' },
+            },
+            required: ['bp','pulse','temp','rr','spo2','weight'],
+            additionalProperties: false,
+          },
+        },
+        required: ['name','age','gender','occupation','complaint','history','past_history','allergies','vitals'],
+        additionalProperties: false,
+      },
+      hidden_diagnosis:  { type: 'string' },
+      diagnosis_icd:     { type: 'string' },
+      ddx_options:       { type: 'array', items: { type: 'string' } },
+      available_labs: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            name:     { type: 'string' },
+            category: { type: 'string' },
+            results: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  param:  { type: 'string' },
+                  value:  { type: 'string' },
+                  unit:   { type: 'string' },
+                  normal: { type: 'string' },
+                  flag:   { type: 'string' },
+                },
+                required: ['param','value','unit','normal','flag'],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ['name','category','results'],
+          additionalProperties: false,
+        },
+        minItems: 3,
+      },
+      available_imaging: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            type:        { type: 'string' },
+            description: { type: 'string' },
+            findings:    { type: 'array', items: { type: 'string' } },
+          },
+          required: ['type','description','findings'],
+          additionalProperties: false,
+        },
+        minItems: 2,
+      },
+      rubric: {
+        type: 'object',
+        properties: {
+          anamnez:      { type: 'integer' },
+          fizikmuoyana: { type: 'integer' },
+          tekshiruvlar: { type: 'integer' },
+          diagnoz:      { type: 'integer' },
+          davolash:     { type: 'integer' },
+        },
+        required: ['anamnez','fizikmuoyana','tekshiruvlar','diagnoz','davolash'],
+        additionalProperties: false,
+      },
+      treatment_plan:       { type: 'array', items: { type: 'string' } },
+      difficulty:           { type: 'integer', enum: [1,2,3] },
+      specialty:            { type: 'string' },
+      learning_objectives:  { type: 'array', items: { type: 'string' } },
+    },
+    required: ['patient','hidden_diagnosis','diagnosis_icd','ddx_options','available_labs',
+               'available_imaging','rubric','treatment_plan','difficulty','specialty','learning_objectives'],
+    additionalProperties: false,
+  };
+
+  const materialContext = materialText
+    ? `\n\nMaterial asosida klinik case yarating:\n${materialText.slice(0, 6000)}`
+    : '';
+
+  const data = await callOpenRouter([
+    {
+      role: 'system',
+      content: `Siz tajribali tibbiy ta'lim ekspertisiz. Talabalar uchun real klinik case yarating.
+Barcha ma'lumotlar O'ZBEK tilida bo'lsin. Vital signs, lab natijalari realistik bo'lsin.
+Diagnoz aniq va bir xil bo'lsin. Lab natijalari diagnozni qo'llab-quvvatlashi KERAK.`,
+    },
+    {
+      role: 'user',
+      content: `"${specialty}" sohasida "${topic}" mavzusida qiyinlik darajasi ${diffLabel} bo'lgan klinik case yarating.
+
+MAJBURIY:
+- available_labs: KAMIDA 3 ta lab testi, har birida 4-8 parametr (qon, siydik, biokimyo va h.k.)
+- available_imaging: KAMIDA 2 ta tasviriy tekshiruv — EKG va rentgen ALBATTA bo'lsin, mumkin bo'lsa UZI ham
+- ddx_options: 4-5 ta differentsial diagnoz (1 tasi to'g'ri, qolganlari o'xshash)
+- treatment_plan: 5-7 qadam
+- learning_objectives: 3 ta o'quv maqsadi
+- flag maydoni: H (yuqori), L (past), CR (kritik) yoki "-" (norma)${materialContext}`,
+    },
+  ], schema);
+
+  return data as ClinicalCase;
 };
 

@@ -24,6 +24,17 @@ export default defineConfig(({ mode }) => {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
+      proxy: {
+        '/api/elevenlabs': {
+          target: 'https://api.elevenlabs.io',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api\/elevenlabs/, ''),
+          headers: {
+            'xi-api-key': env.VITE_ELEVENLABS_API_KEY ?? '',
+            'origin': 'https://api.elevenlabs.io',
+          },
+        },
+      },
     },
     build: {
       rollupOptions: {

@@ -81,7 +81,7 @@ export default function DailyQueue({ onNavigate }: DailyQueueProps) {
             {weak.map(w => (
               <button
                 key={w.id}
-                onClick={() => onNavigate('tutor')}
+                onClick={() => onNavigate('learn')}
                 className="w-full flex items-center justify-between p-3 rounded-xl bg-med-red/5 border border-med-red/15 hover:bg-med-red/10 transition-colors group"
               >
                 <div className="flex items-center gap-2">

@@ -1,7 +1,7 @@
 import {
-  LayoutGrid, Eye, Library, Map as MapIcon, BarChart3,
+  LayoutGrid, BarChart3,
   Users, Bell, ClipboardList, LogOut, Dna, BookOpen,
-  ShieldCheck, User as UserIcon, GraduationCap, Brain, DatabaseZap, Stethoscope
+  ShieldCheck, User as UserIcon, GraduationCap,
 } from 'lucide-react';
 import { Page, Role } from '../App';
 import { cn } from '../lib/utils';
@@ -15,18 +15,13 @@ interface SidebarProps {
 
 const STUDENT_ITEMS = [
   { id: 'dashboard', label: 'Boshqaruv paneli', icon: LayoutGrid },
-  { id: 'kg',        label: 'Akademik Kurslar', icon: BookOpen },
-  { id: 'learn',     label: "Shaxsiy O'rganish (Hub)", icon: Brain },
-  { id: 'vp',        label: 'Klinik Amaliyot',  icon: Stethoscope },
-  { id: 'library',   label: 'Tadqiqot (Kutubxona)', icon: Library },
-  { id: 'analytics', label: 'Tahlillar',        icon: BarChart3 },
+  { id: 'courses',   label: 'Kurslar',           icon: BookOpen },
+  { id: 'cohort',    label: 'Guruh',             icon: Users },
+  { id: 'analytics', label: 'Tahlillar',          icon: BarChart3 },
 ];
 
 const INSTRUCTOR_ITEMS = [
   { id: 'professor', label: 'Professor paneli',  icon: GraduationCap },
-  { id: 'cohort',    label: 'Guruh holati',       icon: Users },
-  { id: 'alerts',    label: 'Ogohlantirishlar',   icon: Bell, badge: 3 },
-  { id: 'pulse',     label: 'Dars statistikasi',  icon: ClipboardList },
 ];
 
 export default function Sidebar({ currentPage, onNavigate, role, onToggleRole }: SidebarProps) {
@@ -56,14 +51,16 @@ export default function Sidebar({ currentPage, onNavigate, role, onToggleRole }:
                 onClick={() => onNavigate(item.id as Page)}
                 className={cn(
                   'w-full flex items-center gap-3 px-4 py-3 text-sm font-bold transition-all duration-200 group',
-                  currentPage === item.id
+                  (currentPage === item.id || (item.id === 'courses' && currentPage === 'course'))
                     ? 'active-sidebar-item'
                     : 'text-text-2 hover:text-text-1 hover:bg-bg-card/50 rounded-xl'
                 )}
               >
                 <item.icon className={cn(
                   'w-5 h-5 transition-colors',
-                  currentPage === item.id ? 'text-med-blue' : 'text-text-3 group-hover:text-text-1'
+                  (currentPage === item.id || (item.id === 'courses' && currentPage === 'course'))
+                    ? 'text-med-blue'
+                    : 'text-text-3 group-hover:text-text-1'
                 )} />
                 <span className="flex-1 text-left">{item.label}</span>
                 {'badge' in item && (item as any).badge && (
