@@ -64,13 +64,16 @@ try {
   logger.warn('startup', { msg: e.message });
 }
 
-const server = app.listen(env.PORT, () => {
-  logger.info('server.listen', { port: env.PORT, env: env.NODE_ENV });
-  // eslint-disable-next-line no-console
-  console.log(`\n  MedAI API → http://localhost:${env.PORT}/api/health\n`);
-});
+let server: any;
+if (!process.env.VERCEL) {
+  server = app.listen(env.PORT, () => {
+    logger.info('server.listen', { port: env.PORT, env: env.NODE_ENV });
+    // eslint-disable-next-line no-console
+    console.log(`\n  MedAI API → http://localhost:${env.PORT}/api/health\n`);
+  });
 
-process.on('SIGTERM', () => server.close(() => process.exit(0)));
-process.on('SIGINT', () => server.close(() => process.exit(0)));
+  process.on('SIGTERM', () => server.close(() => process.exit(0)));
+  process.on('SIGINT', () => server.close(() => process.exit(0)));
+}
 
 export { app };
