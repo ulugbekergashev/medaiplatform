@@ -10,7 +10,7 @@ import { ScrollArea } from './ui/scroll-area';
 import { Badge } from './ui/badge';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
-import { generateLineTTS } from '../services/gemini-tts';
+import { generateLineTTS } from '../services/tts';
 
 interface ScriptLine { speaker: string; text: string; }
 interface AudioPlayerProps {

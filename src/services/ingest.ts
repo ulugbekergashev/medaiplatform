@@ -129,3 +129,53 @@ export async function ingestFile(file: File): Promise<IngestResult> {
   const text = await file.text();
   return ingestText(file.name, text, 'text', undefined, file.name);
 }
+
+// ─── Text-only extraction (no Dexie write) ──────────────────────────────────
+// Used by ProfessorPanel when uploading to Supabase via backend.
+
+export async function extractFileText(file: File): Promise<{ fullText: string; type: string }> {
+  const ext = file.name.toLowerCase().split('.').pop();
+
+  if (ext === 'pdf') {
+    const pdfjs: any = await import('pdfjs-dist');
+    if (pdfjs.GlobalWorkerOptions && !pdfjs.GlobalWorkerOptions.workerSrc) {
+      pdfjs.GlobalWorkerOptions.workerSrc =
+        `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+    }
+    const buf = await file.arrayBuffer();
+    const doc = await pdfjs.getDocument({ data: buf }).promise;
+    let fullText = '';
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const tc = await page.getTextContent();
+      fullText += `\n\n[Page ${i}]\n${tc.items.map((it: any) => it.str).join(' ')}`;
+    }
+    return { fullText: fullText.trim(), type: 'pdf' };
+  }
+
+  if (ext === 'docx' || ext === 'doc') {
+    const mammoth: any = await import('mammoth');
+    const buf = await file.arrayBuffer();
+    const { value } = await mammoth.extractRawText({ arrayBuffer: buf });
+    return { fullText: value, type: 'docx' };
+  }
+
+  const text = await file.text();
+  return { fullText: text, type: 'text' };
+}
+
+export async function extractURLText(url: string): Promise<{ fullText: string; type: string }> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`URL fetch failed: ${r.status}`);
+  const html = await r.text();
+  let cleanText = html;
+  try {
+    const { Readability } = await import('@mozilla/readability');
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const article = new Readability(doc as any).parse();
+    cleanText = article?.textContent || html.replace(/<[^>]+>/g, ' ');
+  } catch {
+    cleanText = html.replace(/<[^>]+>/g, ' ');
+  }
+  return { fullText: cleanText.replace(/\s+/g, ' ').trim(), type: 'url' };
+}

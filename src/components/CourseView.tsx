@@ -1,32 +1,38 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
+import { useAuth } from '../hooks/useAuth';
+import { supabase } from '../services/supabase';
+import { SupaCourse, SupaLesson, SupaAssignment } from '../lib/supabase-data';
+import { db } from '../lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { 
-  Check, 
-  Lock, 
-  Play, 
-  BookOpen, 
-  Star, 
-  Target, 
-  Crown, 
+import {
+  Check,
+  Lock,
+  Play,
+  BookOpen,
+  Star,
+  Target,
+  Crown,
   ChevronLeft,
   ArrowRight,
-  Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Card } from './ui/card';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { cn } from '../lib/utils';
-import { db, getCourseStructure } from '../lib/db';
-import { calculateLevelProgress } from '../lib/xp';
 
 interface CourseViewProps {
-  courseId: number;
+  courseId: string;
   onBack: () => void;
-  onSelectLesson: (lessonId: number) => void;
+  onSelectLesson: (lessonId: string) => void;
 }
 
 type NodeState = 'completed' | 'active' | 'locked';
+
+interface CourseStructureEntry {
+  lesson: SupaLesson;
+  assignments: SupaAssignment[];
+}
 
 const CATEGORIES = [
   { name: 'Fundamental', color: 'text-med-blue bg-med-blue/10 border-med-blue/20', hex: '#3B82F6' },
@@ -37,31 +43,88 @@ const CATEGORIES = [
 ];
 
 export default function CourseView({ courseId, onBack, onSelectLesson }: CourseViewProps) {
-  const [selectedLessonId, setSelectedLessonId] = useState<number | null>(null);
-  
-  const course = useLiveQuery(() => db.courses.get(courseId), [courseId]);
+  const { user } = useAuth();
+  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
+  const [course, setCourse] = useState<SupaCourse | null>(null);
+  const [courseStructure, setCourseStructure] = useState<CourseStructureEntry[] | null>(null);
+  const [progressMap, setProgressMap] = useState<Map<string, string>>(new Map());
+
+  // Local XP stats from Dexie (gamification is device-local)
   const stats = useLiveQuery(() => db.user_stats.get('me'));
-  
-  const courseStructure = useLiveQuery(
-    () => getCourseStructure(courseId),
-    [courseId]
-  );
 
-  const progressMap = useLiveQuery(async () => {
-    const all = await db.student_progress.toArray();
-    const map = new Map<number, string>();
-    all.forEach(p => map.set(p.assignment_id, p.status));
-    return map;
-  }, []);
+  useEffect(() => {
+    if (!supabase) return;
+    let cancelled = false;
 
-  // Helper to calculate lesson percentage
-  const getLessonPct = (assignments: any[]) => {
+    async function load() {
+      // Load course
+      const { data: courseData } = await supabase!
+        .from('courses')
+        .select('*')
+        .eq('id', courseId)
+        .single();
+      if (cancelled) return;
+      setCourse(courseData);
+
+      // Load lessons
+      const { data: lessons } = await supabase!
+        .from('lessons')
+        .select('*')
+        .eq('course_id', courseId)
+        .order('order_index');
+      if (cancelled) return;
+
+      if (!lessons || lessons.length === 0) {
+        setCourseStructure([]);
+        return;
+      }
+
+      // Load all assignments for these lessons
+      const lessonIds = lessons.map((l: SupaLesson) => l.id);
+      const { data: assignments } = await supabase!
+        .from('assignments')
+        .select('*')
+        .in('lesson_id', lessonIds)
+        .order('order_index');
+      if (cancelled) return;
+
+      const allAsgns = (assignments || []) as SupaAssignment[];
+      const structure: CourseStructureEntry[] = lessons.map((lesson: SupaLesson) => ({
+        lesson,
+        assignments: allAsgns.filter(
+          a => a.lesson_id === lesson.id && !a.content_json?._placeholder
+        ),
+      }));
+      setCourseStructure(structure);
+
+      // Set initial selected lesson
+      if (!selectedLessonId && structure.length > 0) {
+        setSelectedLessonId(structure[0].lesson.id);
+      }
+
+      // Load student progress
+      if (user?.id) {
+        const { data: progress } = await supabase!
+          .from('student_progress')
+          .select('assignment_id, status')
+          .eq('student_id', user.id);
+        if (cancelled) return;
+        const map = new Map<string, string>();
+        (progress || []).forEach((p: any) => map.set(p.assignment_id, p.status));
+        setProgressMap(map);
+      }
+    }
+
+    load().catch(console.error);
+    return () => { cancelled = true; };
+  }, [courseId, user?.id]);
+
+  const getLessonPct = (assignments: SupaAssignment[]) => {
     if (assignments.length === 0) return 0;
-    const done = assignments.filter(a => progressMap?.get(a.id!) === 'completed').length;
+    const done = assignments.filter(a => progressMap.get(a.id) === 'completed').length;
     return Math.round((done / assignments.length) * 100);
   };
 
-  // Check if lesson is locked
   const isLessonLocked = (index: number) => {
     if (index === 0) return false;
     for (let i = 0; i < index; i++) {
@@ -71,7 +134,6 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
     return false;
   };
 
-  // Find the current active lesson (first non-completed and non-locked)
   const activeLessonIndex = useMemo(() => {
     if (!courseStructure) return 0;
     for (let i = 0; i < courseStructure.length; i++) {
@@ -81,9 +143,9 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
     return 0;
   }, [courseStructure, progressMap]);
 
-  // Set initial selected lesson once structure loads
+  // Auto-select active lesson once structure loads
   useMemo(() => {
-    if (courseStructure && selectedLessonId === null) {
+    if (courseStructure && selectedLessonId === null && courseStructure.length > 0) {
       setSelectedLessonId(courseStructure[activeLessonIndex]?.lesson.id || null);
     }
   }, [courseStructure]);
@@ -91,11 +153,10 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
   const selectedEntry = courseStructure?.find(s => s.lesson.id === selectedLessonId);
   const selectedPct = selectedEntry ? getLessonPct(selectedEntry.assignments) : 0;
 
-  // Winding path offset
   const getOffset = (index: number) => {
     const period = 4;
     const wave = Math.sin((index * Math.PI * 2) / period);
-    return wave * 140; 
+    return wave * 140;
   };
 
   if (!course || !courseStructure) {
@@ -108,8 +169,7 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
 
   return (
     <div className="h-full flex flex-col gap-6 overflow-hidden max-w-[1400px] mx-auto w-full">
-      
-      {/* Top Bar for Back Navigation */}
+
       <div className="flex items-center justify-between shrink-0">
         <button
           onClick={onBack}
@@ -146,127 +206,123 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
           <div className="flex-1 overflow-y-auto relative p-10 pb-32 scrollbar-none">
             {/* The Trunk Line */}
             <div className="absolute top-0 bottom-0 left-1/2 w-2 -translate-x-1/2 bg-bg-secondary rounded-full overflow-hidden">
-               <div 
-                 className="bg-gradient-to-b from-med-blue via-med-purple to-transparent w-full transition-all duration-1000" 
-                 style={{ h: `${(activeLessonIndex / courseStructure.length) * 100}%` }}
-               />
+              <div
+                className="bg-gradient-to-b from-med-blue via-med-purple to-transparent w-full transition-all duration-1000"
+                style={{ height: `${courseStructure.length > 0 ? (activeLessonIndex / courseStructure.length) * 100 : 0}%` }}
+              />
             </div>
 
-            {/* Nodes */}
-            <div className="relative pt-6 space-y-[90px] flex flex-col items-center">
-              {courseStructure.map(({ lesson, assignments }, i) => {
-                const xOffset = getOffset(i);
-                const isSelected = selectedLessonId === lesson.id;
-                const pct = getLessonPct(assignments);
-                const locked = isLessonLocked(i);
-                const done = pct === 100;
-                const active = !locked && !done;
-                
-                const cat = CATEGORIES[i % CATEGORIES.length];
-                let StatusIcon = done ? Check : locked ? Lock : pct > 0 ? Play : Star;
-                
-                return (
-                  <div key={lesson.id} className="relative z-10 w-full flex justify-center">
-                    <motion.div 
-                      style={{ x: xOffset }}
-                      initial={{ opacity: 0, y: 20 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: i * 0.05, type: 'spring' }}
-                    >
-                      <button
-                        onClick={() => setSelectedLessonId(lesson.id!)}
-                        className={cn(
-                          "group relative flex items-center gap-4 transition-all duration-300",
-                          locked ? "opacity-60 grayscale cursor-not-allowed" : "cursor-pointer"
-                        )}
+            {courseStructure.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-64 space-y-4 text-center">
+                <BookOpen className="w-12 h-12 text-text-3/20" />
+                <p className="text-text-3 text-sm">Bu kursda hali darslar yo'q</p>
+              </div>
+            ) : (
+              <div className="relative pt-6 space-y-[90px] flex flex-col items-center">
+                {courseStructure.map(({ lesson, assignments }, i) => {
+                  const xOffset = getOffset(i);
+                  const isSelected = selectedLessonId === lesson.id;
+                  const pct = getLessonPct(assignments);
+                  const locked = isLessonLocked(i);
+                  const done = pct === 100;
+                  const cat = CATEGORIES[i % CATEGORIES.length];
+                  const StatusIcon = done ? Check : locked ? Lock : pct > 0 ? Play : Star;
+
+                  return (
+                    <div key={lesson.id} className="relative z-10 w-full flex justify-center">
+                      <motion.div
+                        style={{ x: xOffset }}
+                        initial={{ opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: i * 0.05, type: 'spring' }}
                       >
-                        {/* Label depending on offset */}
-                        {xOffset > 0 && (
-                          <div className="absolute right-full mr-6 text-right w-48 opacity-0 group-hover:opacity-100 xl:opacity-100 transition-opacity">
-                            <p className="text-xs font-bold text-text-1">{lesson.title}</p>
-                            <p className="text-[10px] text-text-3 uppercase">{cat.name}</p>
-                          </div>
-                        )}
+                        <button
+                          onClick={() => setSelectedLessonId(lesson.id)}
+                          className={cn(
+                            "group relative flex items-center gap-4 transition-all duration-300",
+                            locked ? "opacity-60 grayscale cursor-not-allowed" : "cursor-pointer"
+                          )}
+                        >
+                          {xOffset > 0 && (
+                            <div className="absolute right-full mr-6 text-right w-48 opacity-0 group-hover:opacity-100 xl:opacity-100 transition-opacity">
+                              <p className="text-xs font-bold text-text-1">{lesson.title}</p>
+                              <p className="text-[10px] text-text-3 uppercase">{cat.name}</p>
+                            </div>
+                          )}
 
-                        {/* Main Node Bubble */}
-                        <div className={cn(
-                          "relative w-20 h-20 rounded-full flex items-center justify-center p-1 transition-all shadow-xl group-hover:scale-105 active:scale-95",
-                          isSelected ? "ring-4 ring-white/20 bg-bg-primary" : "bg-bg-card",
-                          active ? "ring-4 ring-med-blue ring-offset-4 ring-offset-bg-card animate-pulse shadow-med-blue/30" : "",
-                        )}>
-                          
-                          {/* Circular Progress Ring */}
-                          <svg className="absolute inset-0 w-full h-full -rotate-90">
-                            <circle cx="40" cy="40" r="36" fill="none" strokeWidth="4" className="stroke-bg-secondary" />
-                            {!locked && (
-                              <circle 
-                                cx="40" cy="40" r="36" 
-                                fill="none" 
-                                strokeWidth="4" 
-                                strokeDasharray="226" 
-                                strokeDashoffset={226 - (226 * pct) / 100} 
-                                className={cn(done ? 'stroke-med-green' : 'stroke-med-blue', 'transition-all duration-1000')} 
-                              />
-                            )}
-                          </svg>
+                          <div className={cn(
+                            "relative w-20 h-20 rounded-full flex items-center justify-center p-1 transition-all shadow-xl group-hover:scale-105 active:scale-95",
+                            isSelected ? "ring-4 ring-white/20 bg-bg-primary" : "bg-bg-card",
+                            !locked && !done && pct === 0 ? "ring-4 ring-med-blue ring-offset-4 ring-offset-bg-card animate-pulse shadow-med-blue/30" : "",
+                          )}>
+                            <svg className="absolute inset-0 w-full h-full -rotate-90">
+                              <circle cx="40" cy="40" r="36" fill="none" strokeWidth="4" className="stroke-bg-secondary" />
+                              {!locked && (
+                                <circle
+                                  cx="40" cy="40" r="36"
+                                  fill="none"
+                                  strokeWidth="4"
+                                  strokeDasharray="226"
+                                  strokeDashoffset={226 - (226 * pct) / 100}
+                                  className={cn(done ? 'stroke-med-green' : 'stroke-med-blue', 'transition-all duration-1000')}
+                                />
+                              )}
+                            </svg>
 
-                          {/* Inner Circle */}
-                          <div 
-                            className="w-14 h-14 rounded-full flex items-center justify-center text-white"
-                            style={{ backgroundColor: locked ? '#374151' : cat.hex }}
-                          >
-                            <StatusIcon className="w-6 h-6" />
-                          </div>
-                          
-                          {/* Selected Indicator Arrow */}
-                          <AnimatePresence>
-                            {isSelected && (
-                              <motion.div 
-                                initial={{ scale: 0 }} 
-                                animate={{ scale: 1 }} 
-                                exit={{ scale: 0 }}
-                                className="absolute -top-3 -right-3 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-lg border-2 border-border-custom"
-                              >
-                                <Target className="w-4 h-4 text-bg-primary" />
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
-                        </div>
+                            <div
+                              className="w-14 h-14 rounded-full flex items-center justify-center text-white"
+                              style={{ backgroundColor: locked ? '#374151' : cat.hex }}
+                            >
+                              <StatusIcon className="w-6 h-6" />
+                            </div>
 
-                        {/* Label depending on offset */}
-                        {xOffset <= 0 && (
-                          <div className="absolute left-full ml-6 text-left w-48 opacity-0 group-hover:opacity-100 xl:opacity-100 transition-opacity">
-                            <p className="text-xs font-bold text-text-1">{lesson.title}</p>
-                            <p className="text-[10px] text-text-3 uppercase">{cat.name}</p>
+                            <AnimatePresence>
+                              {isSelected && (
+                                <motion.div
+                                  initial={{ scale: 0 }}
+                                  animate={{ scale: 1 }}
+                                  exit={{ scale: 0 }}
+                                  className="absolute -top-3 -right-3 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-lg border-2 border-border-custom"
+                                >
+                                  <Target className="w-4 h-4 text-bg-primary" />
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
                           </div>
-                        )}
-                      </button>
-                    </motion.div>
-                  </div>
-                );
-              })}
-            </div>
+
+                          {xOffset <= 0 && (
+                            <div className="absolute left-full ml-6 text-left w-48 opacity-0 group-hover:opacity-100 xl:opacity-100 transition-opacity">
+                              <p className="text-xs font-bold text-text-1">{lesson.title}</p>
+                              <p className="text-[10px] text-text-3 uppercase">{cat.name}</p>
+                            </div>
+                          )}
+                        </button>
+                      </motion.div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
         {/* RIGHT: Selected Milestone Details Sidebar */}
         <AnimatePresence mode="wait">
           {selectedEntry ? (
-            <motion.div 
+            <motion.div
               key={selectedEntry.lesson.id}
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 20 }}
               className="w-[400px] shrink-0 bg-bg-card border-2 border-border-custom rounded-3xl p-6 shadow-2xl flex flex-col relative overflow-hidden"
             >
-              {/* Background Accent */}
               {(() => {
                 const i = courseStructure.findIndex(s => s.lesson.id === selectedEntry.lesson.id);
                 const cat = CATEGORIES[i % CATEGORIES.length];
                 return (
-                  <div 
-                    className="absolute -top-20 -right-20 w-48 h-48 rounded-full blur-[80px] opacity-20" 
-                    style={{ backgroundColor: cat.hex }} 
+                  <div
+                    className="absolute -top-20 -right-20 w-48 h-48 rounded-full blur-[80px] opacity-20"
+                    style={{ backgroundColor: cat.hex }}
                   />
                 );
               })()}
@@ -281,13 +337,12 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
                     </Badge>
                   );
                 })()}
-                
+
                 <h2 className="text-3xl font-bold font-heading leading-tight">{selectedEntry.lesson.title}</h2>
                 <p className="text-text-2 text-sm leading-relaxed">
                   {selectedEntry.lesson.description || "Ushbu dars davomida mavzu bo'yicha nazariy va amaliy ko'nikmalarni shakllantiramiz."}
                 </p>
 
-                {/* Progress Summary */}
                 <div className="p-5 border border-border-custom bg-bg-secondary/50 rounded-2xl space-y-4">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-text-3 font-bold">Holati:</span>
@@ -299,7 +354,7 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
                       <span className="text-med-blue font-bold flex items-center gap-1"><Play className="w-4 h-4" /> O'rganishda...</span>
                     )}
                   </div>
-                  
+
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-text-3 font-bold">Mukofot (XP):</span>
                     <span className="text-text-1 font-bold">+{selectedEntry.assignments.length * 100} XP</span>
@@ -315,11 +370,10 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
                   </div>
                 </div>
 
-                {/* Content Preview List */}
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold text-text-3 uppercase tracking-widest">Dars tarkibi</h3>
                   <ul className="space-y-2">
-                    {selectedEntry.assignments.map((item, idx) => (
+                    {selectedEntry.assignments.map((item) => (
                       <li key={item.id} className="flex items-center gap-3 text-sm text-text-1">
                         <div className="w-1.5 h-1.5 rounded-full bg-med-blue/50" />
                         {item.title}
@@ -332,7 +386,6 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
                 </div>
               </div>
 
-              {/* Action Area */}
               <div className="pt-6 border-t border-border-custom relative z-10 space-y-3 shrink-0">
                 {isLessonLocked(courseStructure.findIndex(s => s.lesson.id === selectedEntry.lesson.id)) ? (
                   <div className="flex flex-col items-center gap-2 p-4 bg-bg-secondary rounded-2xl text-center">
@@ -341,9 +394,9 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
                   </div>
                 ) : (
                   <>
-                    <Button 
+                    <Button
                       className="w-full h-14 bg-med-blue hover:bg-blue-600 rounded-2xl font-bold text-lg"
-                      onClick={() => onSelectLesson(selectedEntry.lesson.id!)}
+                      onClick={() => onSelectLesson(selectedEntry.lesson.id)}
                     >
                       <BookOpen className="w-5 h-5 mr-2" />
                       {selectedPct === 100 ? "Takrorlash" : "O'rganishni boshlash"}

@@ -1,60 +1,85 @@
-import { useLiveQuery } from 'dexie-react-hooks';
+import { useState, useEffect } from 'react';
 import { BookOpen, ChevronRight, Plus } from 'lucide-react';
 import { Card } from './ui/card';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { motion } from 'motion/react';
-import { db } from '../lib/db';
+import { getAllActiveCourses, getProgress, SupaCourse } from '../lib/supabase-data';
+import { supabase } from '../services/supabase';
+import { useAuth } from '../hooks/useAuth';
 
 interface CoursesListPageProps {
-  onSelectCourse: (courseId: number) => void;
+  onSelectCourse: (courseId: string) => void;
   onGoToProfessor?: () => void;
 }
 
+const SUBJECT_COLORS: Record<string, string> = {
+  Anatomiya:    'text-med-blue border-med-blue/20 bg-med-blue/5',
+  Fiziologiya:  'text-med-green border-med-green/20 bg-med-green/5',
+  Biokimyo:     'text-med-yellow border-med-yellow/20 bg-med-yellow/5',
+  Patologiya:   'text-med-red border-med-red/20 bg-med-red/5',
+  Farmakologiya:'text-med-purple border-med-purple/20 bg-med-purple/5',
+  Terapiya:     'text-cyan-400 border-cyan-400/20 bg-cyan-400/5',
+  Jarrohlik:    'text-orange-400 border-orange-400/20 bg-orange-400/5',
+};
+
 export default function CoursesListPage({ onSelectCourse, onGoToProfessor }: CoursesListPageProps) {
-  const courses = useLiveQuery(
-    () => db.courses.where('is_active').equals(1).sortBy('created_at'),
-    []
-  );
+  const { user } = useAuth();
+  const [courses, setCourses] = useState<SupaCourse[] | null>(null);
+  const [lessonCounts, setLessonCounts] = useState<Record<string, number>>({});
+  const [progressData, setProgressData] = useState<Record<string, { completed: number; total: number }>>({});
 
-  // Lesson counts per course (for the "N ta dars" label)
-  const lessonCounts = useLiveQuery(async () => {
-    if (!courses || courses.length === 0) return {};
-    const map: Record<number, number> = {};
-    for (const c of courses) {
-      map[c.id!] = await db.lessons.where('course_id').equals(c.id!).count();
-    }
-    return map;
-  }, [courses]);
+  useEffect(() => {
+    let cancelled = false;
 
-  // Assignment-level progress (completed/total tasks across all lessons)
-  const progressData = useLiveQuery(async () => {
-    if (!courses || courses.length === 0) return {};
-    const map: Record<number, { completed: number; total: number }> = {};
-    for (const c of courses) {
-      const assignmentIds = (await db.assignments.where('course_id').equals(c.id!).toArray()).map(a => a.id!);
-      const total = assignmentIds.length;
-      let completed = 0;
-      for (const aid of assignmentIds) {
-        const p = await db.student_progress.where('assignment_id').equals(aid).first();
-        if (p?.status === 'completed') completed++;
+    async function load() {
+      const allCourses = await getAllActiveCourses();
+      if (cancelled) return;
+      setCourses(allCourses);
+
+      if (allCourses.length === 0 || !supabase) return;
+
+      // Lesson counts per course
+      const { data: lessons } = await supabase
+        .from('lessons')
+        .select('course_id')
+        .in('course_id', allCourses.map(c => c.id));
+
+      const counts: Record<string, number> = {};
+      (lessons || []).forEach((l: any) => {
+        counts[l.course_id] = (counts[l.course_id] || 0) + 1;
+      });
+      if (!cancelled) setLessonCounts(counts);
+
+      // Assignment progress for current user
+      if (user?.id) {
+        const { data: assignments } = await supabase
+          .from('assignments')
+          .select('id, course_id')
+          .in('course_id', allCourses.map(c => c.id));
+
+        const progress = await getProgress(user.id);
+        const progressByAssignment = new Map(progress.map(p => [p.assignment_id, p.status]));
+
+        const pmap: Record<string, { completed: number; total: number }> = {};
+        for (const course of allCourses) {
+          const courseAsgns = (assignments || []).filter((a: any) =>
+            a.course_id === course.id && !(a.content_json?._placeholder)
+          );
+          const completed = courseAsgns.filter((a: any) =>
+            progressByAssignment.get(a.id) === 'completed'
+          ).length;
+          pmap[course.id] = { completed, total: courseAsgns.length };
+        }
+        if (!cancelled) setProgressData(pmap);
       }
-      map[c.id!] = { completed, total };
     }
-    return map;
-  }, [courses]);
 
-  const SUBJECT_COLORS: Record<string, string> = {
-    Anatomiya: 'text-med-blue border-med-blue/20 bg-med-blue/5',
-    Fiziologiya: 'text-med-green border-med-green/20 bg-med-green/5',
-    Biokimyo: 'text-med-yellow border-med-yellow/20 bg-med-yellow/5',
-    Patologiya: 'text-med-red border-med-red/20 bg-med-red/5',
-    Farmakologiya: 'text-med-purple border-med-purple/20 bg-med-purple/5',
-    Terapiya: 'text-cyan-400 border-cyan-400/20 bg-cyan-400/5',
-    Jarrohlik: 'text-orange-400 border-orange-400/20 bg-orange-400/5',
-  };
+    load().catch(console.error);
+    return () => { cancelled = true; };
+  }, [user?.id]);
 
-  if (!courses) {
+  if (courses === null) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-8 h-8 border-2 border-med-blue border-t-transparent rounded-full animate-spin" />
@@ -108,8 +133,8 @@ export default function CoursesListPage({ onSelectCourse, onGoToProfessor }: Cou
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {courses.map((course, i) => {
-            const lessonCount = lessonCounts?.[course.id!] ?? 0;
-            const progress = progressData?.[course.id!] ?? { completed: 0, total: 0 };
+            const lessonCount = lessonCounts[course.id] ?? 0;
+            const progress = progressData[course.id] ?? { completed: 0, total: 0 };
             const pct = progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0;
             const colorClass = SUBJECT_COLORS[course.subject] ?? 'text-text-2 border-border-custom bg-bg-secondary/30';
 
@@ -122,7 +147,7 @@ export default function CoursesListPage({ onSelectCourse, onGoToProfessor }: Cou
               >
                 <Card
                   className="bg-bg-card border-border-custom p-6 space-y-5 hover:border-med-blue/30 transition-all cursor-pointer group card-hover"
-                  onClick={() => onSelectCourse(course.id!)}
+                  onClick={() => onSelectCourse(course.id)}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1.5 min-w-0">

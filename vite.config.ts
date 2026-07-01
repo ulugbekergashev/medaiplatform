@@ -11,10 +11,8 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
   return {
     plugins: [react(), tailwindcss()],
-    define: {
-      'process.env.OPENROUTER_API_KEY': JSON.stringify(env.OPENROUTER_API_KEY),
-      'import.meta.env.VITE_OPENROUTER_API_KEY': JSON.stringify(env.OPENROUTER_API_KEY),
-    },
+    // NOTE: AI provider keys are intentionally NOT exposed to the client bundle.
+    // All AI calls go through the backend gateway at /api/* (see server/).
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
@@ -25,6 +23,19 @@ export default defineConfig(({ mode }) => {
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       proxy: {
+        // Backend gateway (all AI generation). Keep elevenlabs proxy below it.
+        '/api/generate': {
+          target: `http://localhost:${env.PORT || 8787}`,
+          changeOrigin: true,
+        },
+        '/api/health': {
+          target: `http://localhost:${env.PORT || 8787}`,
+          changeOrigin: true,
+        },
+        '/api/tts': {
+          target: `http://localhost:${env.PORT || 8787}`,
+          changeOrigin: true,
+        },
         '/api/elevenlabs': {
           target: 'https://api.elevenlabs.io',
           changeOrigin: true,

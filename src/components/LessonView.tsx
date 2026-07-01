@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  ChevronLeft, CheckCircle2, Circle, Clock,
+  ChevronLeft, CheckCircle2,
   BookOpen, FileText,
   Microscope, Send, Bot, User, Loader2, Sparkles,
   ExternalLink, RefreshCw,
@@ -12,11 +11,8 @@ import { Button } from './ui/button';
 import { ScrollArea } from './ui/scroll-area';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
-import {
-  db, AssignmentRow,
-  markAssignmentComplete, markAssignmentStarted, awardXP,
-  getLessonAssignments,
-} from '../lib/db';
+import { db } from '../lib/db';
+import { awardXP } from '../lib/db';
 import { Flashcard, AudioPodcast, Quiz, ClinicalCase } from '../types';
 import FlashcardStudy from './FlashcardStudy';
 import QuizModule from './QuizModule';
@@ -25,14 +21,21 @@ import Slideshow from './Slideshow';
 import ClinicalCaseModule from './ClinicalCaseModule';
 import { retrieveForCourse, formatContext, chunksToCitations } from '../lib/rag';
 import { callAI } from '../services/ai-router';
+import { useAuth } from '../hooks/useAuth';
+import { supabase } from '../services/supabase';
+import {
+  SupaAssignment, SupaMaterial, SupaLesson, SupaCourse, AssignmentType,
+  getAssignments, getMaterials, upsertProgress,
+} from '../lib/supabase-data';
 
+// ─── Props ────────────────────────────────────────────────────────────────────
 interface LessonViewProps {
-  lessonId: number;
-  courseId: number;
+  lessonId: string;
+  courseId: string;
   onBack: () => void;
 }
 
-// ── PubMed article type ─────────────────────────────────────────────────────
+// ─── PubMed ───────────────────────────────────────────────────────────────────
 interface PubMedArticle {
   pmid: string;
   title: string;
@@ -43,34 +46,35 @@ interface PubMedArticle {
   url: string;
 }
 
-// ── Chat message type ────────────────────────────────────────────────────────
+// ─── Chat message ──────────────────────────────────────────────────────────────
 interface ChatMsg {
   role: 'user' | 'assistant';
   text: string;
   citations?: { source_title: string; quote: string }[];
 }
 
-const ASSIGNMENT_ICONS: Record<AssignmentRow['type'], string> = {
-  flashcards: '🃏',
-  quiz: '📝',
-  mindmap: '🗺️',  // kept for DB compat
-  podcast: '🎧',
-  patient: '🏥',
+// ─── Icon/label maps ──────────────────────────────────────────────────────────
+const ASSIGNMENT_ICONS: Record<AssignmentType | string, string> = {
+  flashcards:   '🃏',
+  quiz:         '📝',
+  mindmap:      '🗺️',
+  podcast:      '🎧',
+  patient:      '🏥',
   presentation: '📊',
-  clinical: '🩺',
+  clinical:     '🩺',
 };
 
-const ASSIGNMENT_LABELS: Record<AssignmentRow['type'], string> = {
-  flashcards: 'Flashcards',
-  quiz: 'Test',
-  mindmap: 'Bilimlar xaritasi',  // kept for DB compat
-  podcast: 'Podcast',
-  patient: 'Virtual Bemor',
+const ASSIGNMENT_LABELS: Record<AssignmentType | string, string> = {
+  flashcards:   'Flashcards',
+  quiz:         'Test',
+  mindmap:      'Bilimlar xaritasi',
+  podcast:      'Podcast',
+  patient:      'Virtual Bemor',
   presentation: 'Taqdimot',
-  clinical: 'Klinik Keis',
+  clinical:     'Klinik Keis',
 };
 
-// ── PubMed search ────────────────────────────────────────────────────────────
+// ─── PubMed search ────────────────────────────────────────────────────────────
 async function searchPubMed(query: string): Promise<PubMedArticle[]> {
   try {
     const searchUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term=${encodeURIComponent(query)}&retmax=5&retmode=json&sort=relevance`;
@@ -89,25 +93,19 @@ async function searchPubMed(query: string): Promise<PubMedArticle[]> {
       const authors = (item.authors ?? []).slice(0, 3).map((a: any) => a.name).join(', ');
       return {
         pmid: id,
-        title: item.title ?? 'Sarlavha yo\'q',
-        authors: authors || 'Mualliflar noma\'lum',
+        title: item.title ?? "Sarlavha yo'q",
+        authors: authors || "Mualliflar noma'lum",
         journal: item.fulljournalname ?? item.source ?? '',
         year: (item.pubdate ?? '').slice(0, 4),
         abstract: '',
         url: `https://pubmed.ncbi.nlm.nih.gov/${id}/`,
       };
-    }).filter(a => a.title && a.title !== 'Sarlavha yo\'q');
+    }).filter(a => a.title && a.title !== "Sarlavha yo'q");
   } catch {
     return [];
   }
 }
 
-const SYSTEM_PROMPT = `Siz tibbiy ta'lim AI yordamchisisiz.
-O'qituvchi materiallaridan ma'lumot izlang, topilmasa umumiy tibbiy bilimdan foydalaning.
-Har doim O'zbek tilida qisqa va aniq javob bering.
-Mavzuga oid qo'shimcha o'rganish uchun savol tavsiya eting.`;
-
-// ── Suggested questions per topic ────────────────────────────────────────────
 function getSuggestedQuestions(topic: string): string[] {
   return [
     `${topic} bo'yicha asosiy tushunchalarni tushuntiring`,
@@ -117,12 +115,19 @@ function getSuggestedQuestions(topic: string): string[] {
   ];
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
+const SYSTEM_PROMPT = `Siz tibbiy ta'lim AI yordamchisisiz.
+O'qituvchi materiallaridan ma'lumot izlang, topilmasa umumiy tibbiy bilimdan foydalaning.
+Har doim O'zbek tilida qisqa va aniq javob bering.
+Mavzuga oid qo'shimcha o'rganish uchun savol tavsiya eting.`;
+
+// ═════════════════════════════════════════════════════════════════════════════
 export default function LessonView({ lessonId, courseId, onBack }: LessonViewProps) {
-  // ── active tab state ──────────────────────────────────────────────────────
-  type Tab = 'material' | AssignmentRow['type'] | 'pubmed';
-  const [activeTab, setActiveTab]         = useState<Tab>('material');
-  const [activeAssignmentId, setActiveAssignmentId] = useState<number | null>(null);
+  const { user } = useAuth();
+
+  // ── Tab / assignment state ─────────────────────────────────────────────────
+  type Tab = 'material' | AssignmentType | 'pubmed';
+  const [activeTab, setActiveTab]                   = useState<Tab>('material');
+  const [activeAssignmentId, setActiveAssignmentId] = useState<string | null>(null);
 
   // ── PubMed ────────────────────────────────────────────────────────────────
   const [pubmedArticles, setPubmedArticles] = useState<PubMedArticle[]>([]);
@@ -130,47 +135,64 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
   const [pubmedLoaded, setPubmedLoaded]     = useState(false);
 
   // ── Material summary ──────────────────────────────────────────────────────
-  const [summary, setSummary]           = useState<string | null>(null);
+  const [summary, setSummary]               = useState<string | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
 
   // ── AI Chat ───────────────────────────────────────────────────────────────
-  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [messages, setMessages]   = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const chatInputRef  = useRef<HTMLTextAreaElement>(null);
 
-  // ── DB queries ────────────────────────────────────────────────────────────
-  const lesson      = useLiveQuery(() => db.lessons.get(lessonId), [lessonId]);
-  const course      = useLiveQuery(() => db.courses.get(courseId), [courseId]);
-  const assignments = useLiveQuery(() => getLessonAssignments(lessonId), [lessonId]);
+  // ── Data state (Supabase) ─────────────────────────────────────────────────
+  const [lesson, setLesson]           = useState<SupaLesson | null>(null);
+  const [course, setCourse]           = useState<SupaCourse | null>(null);
+  const [assignments, setAssignments] = useState<SupaAssignment[]>([]);
+  const [allMaterials, setAllMaterials] = useState<SupaMaterial[]>([]);
+  const [progressMap, setProgressMap]   = useState<Map<string, string>>(new Map());
+  const [loading, setLoading]           = useState(true);
 
-  const progressMap = useLiveQuery(async () => {
-    const all = await db.student_progress.toArray();
-    const map = new Map<number, string>();
-    all.forEach(p => map.set(p.assignment_id, p.status));
-    return map;
-  }, []);
-
-  // All unique materials for this lesson
-  const allMaterials = useLiveQuery(async () => {
-    if (!assignments || assignments.length === 0) return [];
-    const matIds = [...new Set(assignments.map(a => a.material_id).filter(Boolean))];
-    const mats = await Promise.all(matIds.map(id => db.materials.get(id)));
-    return mats.filter(Boolean) as NonNullable<typeof mats[0]>[];
-  }, [assignments]);
-
-  // First material (for backward compat)
-  const material = allMaterials?.[0] ?? null;
-
-  const activeAssignment = assignments?.find(a => a.id === activeAssignmentId) ?? null;
-
-  // ── scroll chat ───────────────────────────────────────────────────────────
+  // ── Load lesson + course ──────────────────────────────────────────────────
   useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    if (!supabase) return;
+    Promise.all([
+      supabase.from('lessons').select('*').eq('id', lessonId).single(),
+      supabase.from('courses').select('*').eq('id', courseId).single(),
+    ]).then(([{ data: l }, { data: c }]) => {
+      if (l) setLesson(l as SupaLesson);
+      if (c) setCourse(c as SupaCourse);
+    });
+  }, [lessonId, courseId]);
 
-  // ── init welcome message ──────────────────────────────────────────────────
+  // ── Load assignments + materials ──────────────────────────────────────────
+  useEffect(() => {
+    setLoading(true);
+    Promise.all([
+      getAssignments(lessonId),
+      getMaterials(lessonId),
+    ]).then(([asgns, mats]) => {
+      setAssignments(asgns.filter(a => !a.content_json?._placeholder));
+      setAllMaterials(mats);
+      setLoading(false);
+    }).catch(() => setLoading(false));
+  }, [lessonId]);
+
+  // ── Load progress ─────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!user?.id || !supabase) return;
+    supabase
+      .from('student_progress')
+      .select('assignment_id, status')
+      .eq('student_id', user.id)
+      .then(({ data }) => {
+        const map = new Map<string, string>();
+        (data || []).forEach((p: any) => map.set(p.assignment_id, p.status));
+        setProgressMap(map);
+      });
+  }, [user?.id, lessonId]);
+
+  // ── Welcome message ───────────────────────────────────────────────────────
   useEffect(() => {
     if (lesson && messages.length === 0) {
       setMessages([{
@@ -180,7 +202,12 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
     }
   }, [lesson]);
 
-  // ── PubMed load ───────────────────────────────────────────────────────────
+  // ── Chat scroll ───────────────────────────────────────────────────────────
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  // ── PubMed ────────────────────────────────────────────────────────────────
   const loadPubMed = async () => {
     if (!lesson) return;
     setPubmedLoading(true);
@@ -194,34 +221,51 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
     if (activeTab === 'pubmed' && !pubmedLoaded) loadPubMed();
   }, [activeTab]);
 
-  // ── handlers ──────────────────────────────────────────────────────────────
-  const handleSelectAssignment = async (a: AssignmentRow) => {
-    setActiveAssignmentId(a.id!);
-    setActiveTab(a.type);
-    await markAssignmentStarted(a.id!);
+  // ── Helpers: update progress ──────────────────────────────────────────────
+  const markStarted = async (assignmentId: string) => {
+    if (!user?.id || progressMap.get(assignmentId) === 'completed') return;
+    const newMap = new Map(progressMap);
+    newMap.set(assignmentId, 'in_progress');
+    setProgressMap(newMap);
+    await upsertProgress({ studentId: user.id, assignmentId, status: 'in_progress' });
+  };
+
+  const markComplete = async (assignmentId: string, quizScore?: number, cardsStudied?: number) => {
+    if (!user?.id) return;
+    const newMap = new Map(progressMap);
+    newMap.set(assignmentId, 'completed');
+    setProgressMap(newMap);
+    await upsertProgress({ studentId: user.id, assignmentId, status: 'completed', quizScore, cardsStudied });
+  };
+
+  // ── Assignment handlers ───────────────────────────────────────────────────
+  const handleSelectAssignment = async (a: SupaAssignment) => {
+    setActiveAssignmentId(a.id);
+    setActiveTab(a.type as Tab);
+    await markStarted(a.id);
   };
 
   const handleFlashcardComplete = async (stats: { known: number; unknown: number }) => {
     if (!activeAssignmentId) return;
     const total = stats.known + stats.unknown;
     const score = total > 0 ? Math.round((stats.known / total) * 100) : 0;
-    await markAssignmentComplete(activeAssignmentId, score, total);
+    await markComplete(activeAssignmentId, score, total);
     await awardXP(50);
   };
 
   const handleQuizComplete = async (score: number) => {
     if (!activeAssignmentId) return;
-    await markAssignmentComplete(activeAssignmentId, score);
+    await markComplete(activeAssignmentId, score);
     await awardXP(30);
   };
 
   const handleDone = async (xp: number) => {
     if (!activeAssignmentId) return;
-    await markAssignmentComplete(activeAssignmentId);
+    await markComplete(activeAssignmentId);
     await awardXP(xp);
   };
 
-  // ── AI Chat send ──────────────────────────────────────────────────────────
+  // ── AI Chat ───────────────────────────────────────────────────────────────
   const handleChatSend = async (text?: string) => {
     const question = (text ?? chatInput).trim();
     if (!question || chatLoading) return;
@@ -235,9 +279,7 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       if (chunks.length > 0) {
         contextBlock = `\nO'qituvchi materiallari:\n${formatContext(chunks)}\n\n`;
       }
-      const userMsg = contextBlock
-        ? `${contextBlock}Savol: ${question}`
-        : question;
+      const userMsg = contextBlock ? `${contextBlock}Savol: ${question}` : question;
 
       const response = await callAI<string>({
         tier: 'fast',
@@ -257,17 +299,17 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
         citations: citations.length > 0 ? citations : undefined,
       }]);
 
-      // Save to db
+      // Save to Dexie (local chat history only)
       await db.chats.add({ session_id: `lesson-${lessonId}`, role: 'user', text: question, module: 'tutor', created_at: Date.now() });
       await db.chats.add({ session_id: `lesson-${lessonId}`, role: 'assistant', text: assistantText, module: 'tutor', citations: citations.length > 0 ? citations : undefined, created_at: Date.now() });
     } catch {
-      setMessages(prev => [...prev, { role: 'assistant', text: 'Xatolik yuz berdi. Qayta urinib ko\'ring.' }]);
+      setMessages(prev => [...prev, { role: 'assistant', text: "Xatolik yuz berdi. Qayta urinib ko'ring." }]);
     } finally {
       setChatLoading(false);
     }
   };
 
-  // ── Generate material summary ─────────────────────────────────────────────
+  // ── Material summary ──────────────────────────────────────────────────────
   const generateSummary = async (text: string) => {
     if (summary || summaryLoading) return;
     setSummaryLoading(true);
@@ -275,7 +317,7 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       const result = await callAI<string>({
         tier: 'fast',
         messages: [
-          { role: 'system', content: 'Siz tibbiy ta\'lim yordamchisisiz. Faqat O\'zbek tilida javob bering.' },
+          { role: 'system', content: "Siz tibbiy ta'lim yordamchisisiz. Faqat O'zbek tilida javob bering." },
           { role: 'user', content: `Quyidagi tibbiy materialni O'zbek tilida qisqa va tushunarli xulosa qiling. 5-7 asosiy nuqtani ajratib ko'rsating. Har bir nuqta 1-2 jumla bo'lsin.\n\nMaterial:\n${text.slice(0, 8000)}` },
         ],
         temperature: 0.3,
@@ -289,11 +331,10 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
     }
   };
 
-  // ── content renderer ───────────────────────────────────────────────────────
+  // ── Content renderer ──────────────────────────────────────────────────────
   const renderContent = () => {
-    // ── Material tab ──
     if (activeTab === 'material') {
-      if (!allMaterials || allMaterials.length === 0) {
+      if (allMaterials.length === 0) {
         return (
           <div className="flex flex-col items-center justify-center h-64 space-y-4 text-center">
             <FileText className="w-12 h-12 text-text-3/30" />
@@ -304,27 +345,26 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
           </div>
         );
       }
-      // auto-generate summary (combined text) when material tab opens
-      const combinedText = (allMaterials ?? []).map(m => m.full_text).join('\n\n---\n\n');
-      if (combinedText && !summary && !summaryLoading) {
-        generateSummary(combinedText);
-      }
+
+      const combinedText = allMaterials.map(m => m.full_text).join('\n\n---\n\n');
+      if (combinedText && !summary && !summaryLoading) generateSummary(combinedText);
 
       return (
         <div className="space-y-4">
-          {/* Materials list */}
           <div className="space-y-2">
             <p className="text-[10px] font-black text-text-3 uppercase tracking-widest px-1">
-              Yuklangan materiallar ({(allMaterials ?? []).length} ta)
+              Yuklangan materiallar ({allMaterials.length} ta)
             </p>
-            {(allMaterials ?? []).map((mat, i) => (
+            {allMaterials.map(mat => (
               <div key={mat.id} className="flex items-center gap-3 p-3 bg-bg-secondary/30 rounded-2xl border border-border-custom">
                 <div className="w-8 h-8 bg-med-blue/10 rounded-lg flex items-center justify-center shrink-0">
                   <FileText className="w-4 h-4 text-med-blue" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-bold truncate">{mat.title}</p>
-                  <p className="text-[11px] text-text-3 mt-0.5 uppercase font-bold">{mat.type} · {Math.round(mat.full_text.length / 5)} so'z</p>
+                  <p className="text-[11px] text-text-3 mt-0.5 uppercase font-bold">
+                    {mat.type} · {Math.round(mat.full_text.length / 5)} so'z
+                  </p>
                 </div>
                 {mat.source_url && (
                   <a href={mat.source_url} target="_blank" rel="noreferrer"
@@ -336,7 +376,6 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
             ))}
           </div>
 
-          {/* AI Summary */}
           <div className="bg-med-blue/[0.04] border border-med-blue/15 rounded-2xl p-5 space-y-3">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-med-blue" />
@@ -352,17 +391,14 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
             ) : null}
           </div>
 
-          {/* Raw texts (collapsed per material) */}
-          {(allMaterials ?? []).map((mat, i) => mat.full_text && (
+          {allMaterials.map(mat => mat.full_text && (
             <details key={mat.id} className="group">
               <summary className="cursor-pointer text-xs font-bold text-text-3 hover:text-text-1 transition-colors flex items-center gap-1.5 py-1">
                 <span className="group-open:rotate-90 transition-transform inline-block">▶</span>
                 {mat.title} — to'liq matn
               </summary>
               <div className="mt-3 bg-bg-secondary/20 border border-border-custom rounded-2xl p-5">
-                <p className="text-sm text-text-2 leading-relaxed whitespace-pre-wrap">
-                  {mat.full_text}
-                </p>
+                <p className="text-sm text-text-2 leading-relaxed whitespace-pre-wrap">{mat.full_text}</p>
               </div>
             </details>
           ))}
@@ -370,7 +406,6 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       );
     }
 
-    // ── PubMed tab ──
     if (activeTab === 'pubmed') {
       return (
         <div className="space-y-4">
@@ -384,7 +419,6 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
               <RefreshCw className="w-3.5 h-3.5" /> Yangilash
             </Button>
           </div>
-
           {pubmedLoading ? (
             <div className="flex items-center justify-center h-40 gap-3 text-text-3">
               <Loader2 className="w-5 h-5 animate-spin" />
@@ -435,7 +469,8 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       );
     }
 
-    // ── Assignment tabs ──
+    // Assignment tabs
+    const activeAssignment = assignments.find(a => a.id === activeAssignmentId) ?? null;
     if (!activeAssignment) {
       return (
         <div className="flex flex-col items-center justify-center h-64 space-y-4 text-center">
@@ -448,8 +483,9 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       );
     }
 
-    const data = JSON.parse(activeAssignment.content_json);
-    const status = progressMap?.get(activeAssignment.id!) ?? 'not_started';
+    // content_json is already parsed from Supabase JSONB
+    const data = activeAssignment.content_json;
+    const status = progressMap.get(activeAssignment.id) ?? 'not_started';
     const isCompleted = status === 'completed';
 
     const completedBadge = isCompleted ? (
@@ -458,38 +494,33 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       </Badge>
     ) : null;
 
-    // flashcards
     if (activeAssignment.type === 'flashcards') {
-      const cards = data as Flashcard[];
       return (
         <motion.div key="fc" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-          <FlashcardStudy
-            cards={cards}
+          <FlashcardStudy cards={data as Flashcard[]}
             onBack={() => setActiveTab('material')}
-            onComplete={handleFlashcardComplete}
-          />
+            onComplete={handleFlashcardComplete} />
         </motion.div>
       );
     }
 
-    // quiz
     if (activeAssignment.type === 'quiz') {
-      const quiz = data as Quiz;
       return (
         <motion.div key="quiz" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           <div className="mb-4 flex items-start justify-between flex-wrap gap-3">
             <div>
               <h3 className="text-lg font-bold">{activeAssignment.title}</h3>
-              <p className="text-sm text-text-3 mt-0.5">{quiz.questions.length} ta savol</p>
+              <p className="text-sm text-text-3 mt-0.5">{(data as Quiz).questions?.length ?? 0} ta savol</p>
             </div>
             {completedBadge}
           </div>
-          <QuizModule quiz={quiz} onBack={() => setActiveAssignmentId(null)} onComplete={handleQuizComplete} />
+          <QuizModule quiz={data as Quiz}
+            onBack={() => setActiveAssignmentId(null)}
+            onComplete={handleQuizComplete} />
         </motion.div>
       );
     }
 
-    // podcast — special: no scroll, takes full height
     if (activeAssignment.type === 'podcast') {
       const podcast = data as AudioPodcast;
       return (
@@ -511,7 +542,6 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       );
     }
 
-    // presentation
     if (activeAssignment.type === 'presentation') {
       return (
         <motion.div key="pres" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
@@ -529,20 +559,16 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       );
     }
 
-    // clinical case
     if (activeAssignment.type === 'clinical') {
-      const clinicalCase = data as ClinicalCase;
       return (
         <motion.div key="clinical" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-          <ClinicalCaseModule
-            clinicalCase={clinicalCase}
+          <ClinicalCaseModule clinicalCase={data as ClinicalCase}
             onBack={() => setActiveTab('material')}
             onComplete={async (score) => {
               if (!activeAssignmentId) return;
-              await markAssignmentComplete(activeAssignmentId, score);
+              await markComplete(activeAssignmentId, score);
               await awardXP(100);
-            }}
-          />
+            }} />
         </motion.div>
       );
     }
@@ -550,8 +576,8 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
     return null;
   };
 
-  // ── loading ────────────────────────────────────────────────────────────────
-  if (!lesson || !assignments) {
+  // ── Loading ───────────────────────────────────────────────────────────────
+  if (loading || !lesson) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-8 h-8 border-2 border-med-blue border-t-transparent rounded-full animate-spin" />
@@ -559,13 +585,11 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
     );
   }
 
-  const completedCount = assignments.filter(a => progressMap?.get(a.id!) === 'completed').length;
+  const completedCount = assignments.filter(a => progressMap.get(a.id) === 'completed').length;
   const lessonPct = assignments.length > 0 ? Math.round((completedCount / assignments.length) * 100) : 0;
   const suggestedQs = getSuggestedQuestions(lesson.topic);
 
-  // ── tabs list — fixed order: material, non-eval, quiz, clinical, pubmed ──
   const TAB_ORDER: Tab[] = ['material', 'flashcards', 'podcast', 'presentation', 'mindmap', 'patient', 'quiz', 'clinical', 'pubmed'];
-
   const assignmentsByType = new Map(assignments.map(a => [a.type as Tab, a]));
 
   const tabs: { id: Tab; icon: string; label: string; badge?: string }[] = [];
@@ -579,19 +603,17 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       if (a) {
         tabs.push({
           id: tabId,
-          icon: ASSIGNMENT_ICONS[a.type],
-          label: ASSIGNMENT_LABELS[a.type],
-          badge: progressMap?.get(a.id!) === 'completed' ? '✓' : undefined,
+          icon: ASSIGNMENT_ICONS[a.type] ?? '📄',
+          label: ASSIGNMENT_LABELS[a.type] ?? a.type,
+          badge: progressMap.get(a.id) === 'completed' ? '✓' : undefined,
         });
       }
     }
   }
 
-  const uniqueTabs = tabs; // already deduplicated via Map
-
   return (
     <div className="flex flex-col h-[calc(100vh-80px)] overflow-hidden">
-      {/* ── Top breadcrumb bar ── */}
+      {/* Top breadcrumb bar */}
       <div className="flex items-center gap-3 px-2 pb-3 shrink-0">
         <button onClick={onBack}
           className="flex items-center gap-1.5 text-xs text-text-3 hover:text-text-1 font-bold transition-colors">
@@ -613,24 +635,22 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
         </div>
       </div>
 
-      {/* ── Tab nav — har doim gorizontal, tepada ── */}
+      {/* Tab nav */}
       <div className="flex items-center gap-1 p-1 bg-bg-card border border-border-custom rounded-xl shrink-0 overflow-x-auto">
-        {uniqueTabs.map(tab => {
+        {tabs.map(tab => {
           const asgn = assignments.find(a => a.type === tab.id);
           const isActive = activeTab === tab.id;
           return (
-            <button
-              key={tab.id}
+            <button key={tab.id}
               onClick={() => {
                 setActiveTab(tab.id);
-                if (asgn) { setActiveAssignmentId(asgn.id!); markAssignmentStarted(asgn.id!); }
+                if (asgn) { setActiveAssignmentId(asgn.id); markStarted(asgn.id); }
                 else setActiveAssignmentId(null);
               }}
               className={cn(
                 "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 whitespace-nowrap",
                 isActive ? "bg-med-blue/10 text-med-blue" : "text-text-3 hover:text-text-1"
-              )}
-            >
+              )}>
               <span className="text-sm">{tab.icon}</span>
               <span>{tab.label}</span>
               {tab.badge && <CheckCircle2 className="w-3 h-3 text-med-green" />}
@@ -639,10 +659,9 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
         })}
       </div>
 
-      {/* ── layout: content (+ AI chat only on pubmed) ── */}
+      {/* layout: content + chat */}
       <div className="flex flex-1 gap-4 min-h-0">
-
-        {/* ── CENTER: Content ── */}
+        {/* CENTER: Content */}
         <main className="flex-1 min-w-0 flex flex-col min-h-0">
           <Card className="flex-1 bg-bg-card border-border-custom flex flex-col min-h-0 overflow-hidden relative">
             <div className={cn(
@@ -650,11 +669,9 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
               activeTab === 'podcast' ? "relative overflow-hidden" : "overflow-y-auto p-6"
             )}>
               <AnimatePresence mode="wait">
-                <motion.div
-                  key={activeTab}
+                <motion.div key={activeTab}
                   initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                  className={activeTab === 'podcast' ? "absolute inset-0" : undefined}
-                >
+                  className={activeTab === 'podcast' ? "absolute inset-0" : undefined}>
                   {renderContent()}
                 </motion.div>
               </AnimatePresence>
@@ -662,11 +679,10 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
           </Card>
         </main>
 
-        {/* ── RIGHT: AI Chat — only on PubMed tab ── */}
+        {/* RIGHT: AI Chat — only on PubMed tab */}
         {activeTab === 'pubmed' && (
           <aside className="w-80 flex flex-col shrink-0">
             <Card className="bg-bg-card border-border-custom h-full flex flex-col overflow-hidden">
-              {/* Chat header */}
               <div className="px-4 py-3 border-b border-border-custom bg-med-purple/5 shrink-0">
                 <div className="flex items-center gap-2.5">
                   <div className="w-7 h-7 bg-med-purple/15 rounded-full flex items-center justify-center">
@@ -679,7 +695,6 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
                 </div>
               </div>
 
-              {/* Suggested questions (shown if no user messages yet) */}
               {messages.filter(m => m.role === 'user').length === 0 && (
                 <div className="px-3 pt-3 pb-2 space-y-1.5 shrink-0 border-b border-border-custom">
                   <p className="text-[10px] font-bold text-text-3 uppercase tracking-widest px-1">Tavsiya etilgan savollar</p>
@@ -692,7 +707,6 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
                 </div>
               )}
 
-              {/* Messages */}
               <ScrollArea className="flex-1">
                 <div className="p-3 space-y-3">
                   {messages.map((msg, i) => (
@@ -737,20 +751,14 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
                 </div>
               </ScrollArea>
 
-              {/* Input */}
               <div className="p-3 border-t border-border-custom shrink-0">
                 <div className="flex items-end gap-2">
-                  <textarea
-                    ref={chatInputRef}
-                    value={chatInput}
+                  <textarea ref={chatInputRef} value={chatInput}
                     onChange={e => setChatInput(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleChatSend(); }
-                    }}
+                    onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleChatSend(); } }}
                     placeholder="Savol yozing..."
                     className="flex-1 bg-bg-secondary border border-border-custom rounded-xl px-3 py-2 text-[12px] resize-none focus:outline-none focus:border-med-purple/50 transition-colors text-text-1 placeholder:text-text-3 min-h-[38px] max-h-[100px]"
-                    rows={1}
-                  />
+                    rows={1} />
                   <Button onClick={() => handleChatSend()} disabled={chatLoading || !chatInput.trim()}
                     size="sm" className="h-[38px] w-[38px] p-0 bg-med-purple hover:bg-purple-700 rounded-xl shrink-0">
                     <Send className="w-3.5 h-3.5" />
@@ -760,7 +768,6 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
             </Card>
           </aside>
         )}
-
       </div>
     </div>
   );

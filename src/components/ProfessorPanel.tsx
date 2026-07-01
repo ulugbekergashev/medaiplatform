@@ -1,5 +1,4 @@
-import { useState, useRef } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { useState, useRef, useEffect } from 'react';
 import {
   FileText, Link2, Type, Upload, X, Plus, ChevronRight,
   Mic, Library, ListChecks, Layout, Trash2, ArrowUp, ArrowDown,
@@ -25,8 +24,17 @@ import QuizModule from './QuizModule';
 import AudioPlayer from './AudioPlayer';
 import ClinicalCaseModule from './ClinicalCaseModule';
 import Slideshow from './Slideshow';
-import { db, AssignmentRow, LessonRow, CourseRow } from '../lib/db';
-import { ingestFile, ingestURL, ingestText as ingestTextService } from '../services/ingest';
+import { useAuth } from '../hooks/useAuth';
+import { supabase } from '../services/supabase';
+import {
+  SupaCourse, SupaLesson, SupaAssignment, SupaMaterial,
+  getCourses, getLessons, getAssignments, getMaterials,
+  createCourse, deleteCourse,
+  createLesson, deleteLesson, updateLessonOrder,
+  createAssignment, deleteAssignmentsByType,
+  ingestMaterialToSupabase,
+} from '../lib/supabase-data';
+import { extractFileText, extractURLText } from '../services/ingest';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type UploadTab = 'file' | 'url' | 'text';
@@ -60,224 +68,314 @@ const SUBJECT_COLORS: Record<string, string> = {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
+  const { user } = useAuth();
 
-  // ── Professor profile (localStorage) ────────────────────────────────────
-  const [profName, setProfName]       = useState(() => localStorage.getItem('prof_name') || 'Professor');
+  // ── Professor profile ─────────────────────────────────────────────────────
+  const profName    = user?.full_name || 'Professor';
+  const profEmail   = user?.email || '';
   const [profSubject, setProfSubject] = useState(() => localStorage.getItem('prof_subject') || 'Tibbiyot');
   const [profUniv, setProfUniv]       = useState(() => localStorage.getItem('prof_univ') || '');
   const [showProfForm, setShowProfForm] = useState(false);
 
   const saveProfProfile = () => {
-    localStorage.setItem('prof_name', profName);
     localStorage.setItem('prof_subject', profSubject);
     localStorage.setItem('prof_univ', profUniv);
     setShowProfForm(false);
     toast.success("Profil saqlandi");
   };
 
-  // ── Selection state ──────────────────────────────────────────────────────
-  const [activeCourseId, setActiveCourseId] = useState<number | null>(null);
-  const [activeLessonId, setActiveLessonId] = useState<number | null>(null);
+  // ── Refresh trigger ───────────────────────────────────────────────────────
+  const [refreshKey, setRefreshKey] = useState(0);
+  const refresh = () => setRefreshKey(k => k + 1);
+
+  // ── Selection state ───────────────────────────────────────────────────────
+  const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
+  const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [activeTool, setActiveTool]         = useState<Tool>('overview');
 
-  // ── Course form ──────────────────────────────────────────────────────────
-  const [showCourseForm, setShowCourseForm]       = useState(false);
-  const [newCourseTitle, setNewCourseTitle]       = useState('');
-  const [newCourseSubject, setNewCourseSubject]   = useState('Anatomiya');
-  const [newCourseDesc, setNewCourseDesc]         = useState('');
-  const [deleteCourseId, setDeleteCourseId]       = useState<number | null>(null);
+  // ── Course form ───────────────────────────────────────────────────────────
+  const [showCourseForm, setShowCourseForm]     = useState(false);
+  const [newCourseTitle, setNewCourseTitle]     = useState('');
+  const [newCourseSubject, setNewCourseSubject] = useState('Anatomiya');
+  const [newCourseDesc, setNewCourseDesc]       = useState('');
+  const [deleteCourseId, setDeleteCourseId]     = useState<string | null>(null);
 
-  // ── Lesson form ──────────────────────────────────────────────────────────
-  const [showLessonForm, setShowLessonForm]       = useState(false);
-  const [newLessonTitle, setNewLessonTitle]       = useState('');
-  const [deleteLessonId, setDeleteLessonId]       = useState<number | null>(null);
+  // ── Lesson form ───────────────────────────────────────────────────────────
+  const [showLessonForm, setShowLessonForm] = useState(false);
+  const [newLessonTitle, setNewLessonTitle] = useState('');
+  const [deleteLessonId, setDeleteLessonId] = useState<string | null>(null);
 
-  // ── Content state ────────────────────────────────────────────────────────
-  const [generatedContent, setGeneratedContent]   = useState<GeneratedContent | null>(null);
+  // ── Content state ─────────────────────────────────────────────────────────
+  const [generatedContent, setGeneratedContent]     = useState<GeneratedContent | null>(null);
   const [showFlashcardStudy, setShowFlashcardStudy] = useState(false);
-  const [isGenerating, setIsGenerating]           = useState(false);
-  const [generateStep, setGenerateStep]           = useState('');
-  const [completedSteps, setCompletedSteps]       = useState<Set<string>>(new Set());
-  const [regenType, setRegenType]                 = useState<Tool | null>(null);
-  const [expandedMaterialId, setExpandedMaterialId] = useState<number | null>(null);
+  const [isGenerating, setIsGenerating]             = useState(false);
+  const [generateStep, setGenerateStep]             = useState('');
+  const [completedSteps, setCompletedSteps]         = useState<Set<string>>(new Set());
+  const [regenType, setRegenType]                   = useState<Tool | null>(null);
+  const [expandedMaterialId, setExpandedMaterialId] = useState<string | null>(null);
 
-  // ── Upload modal ─────────────────────────────────────────────────────────
-  const [showUploadModal, setShowUploadModal]     = useState(false);
-  const [uploadTab, setUploadTab]                 = useState<UploadTab>('file');
-  const [selectedFile, setSelectedFile]           = useState<File | null>(null);
-  const [urlInput, setUrlInput]                   = useState('');
-  const [textInput, setTextInput]                 = useState('');
-  const [uploadTopic, setUploadTopic]             = useState('');
-  const [isUploading, setIsUploading]             = useState(false);
-  const [isDragging, setIsDragging]               = useState(false);
+  // ── Upload modal ──────────────────────────────────────────────────────────
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [uploadTab, setUploadTab]             = useState<UploadTab>('file');
+  const [selectedFile, setSelectedFile]       = useState<File | null>(null);
+  const [urlInput, setUrlInput]               = useState('');
+  const [textInput, setTextInput]             = useState('');
+  const [uploadTopic, setUploadTopic]         = useState('');
+  const [isUploading, setIsUploading]         = useState(false);
+  const [isDragging, setIsDragging]           = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // ── DB queries ───────────────────────────────────────────────────────────
-  const courses = useLiveQuery(() =>
-    db.courses.orderBy('created_at').reverse().toArray(), []);
+  // ── Data state ────────────────────────────────────────────────────────────
+  const [courses, setCourses]             = useState<SupaCourse[]>([]);
+  const [lessons, setLessons]             = useState<SupaLesson[]>([]);
+  const [lessonAssignments, setLessonAssignments] = useState<SupaAssignment[]>([]);
+  const [lessonMaterials, setLessonMaterials]     = useState<SupaMaterial[]>([]);
+  const [courseStatsMap, setCourseStatsMap] = useState<Record<string, { total: number; completed: number; pct: number }>>({});
+  const [lessonProgressMap, setLessonProgressMap] = useState<Record<string, { materials: number; hasContent: boolean }>>({});
 
-  const activeCourse = courses?.find(c => c.id === activeCourseId) ?? null;
+  const activeCourse = courses.find(c => c.id === activeCourseId) ?? null;
+  const activeLesson = lessons.find(l => l.id === activeLessonId) ?? null;
 
-  const lessons = useLiveQuery(() =>
-    activeCourseId != null
-      ? db.lessons.where('course_id').equals(activeCourseId).sortBy('order_index')
-      : Promise.resolve([]),
-    [activeCourseId]);
+  // ── Load courses ──────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!user?.id) return;
+    getCourses(user.id).then(setCourses);
+  }, [refreshKey, user?.id]);
 
-  const activeLesson = lessons?.find(l => l.id === activeLessonId) ?? null;
-
-  const lessonAssignments = useLiveQuery(() =>
-    activeLessonId != null
-      ? db.assignments.where('lesson_id').equals(activeLessonId).sortBy('order_index')
-      : Promise.resolve([]),
-    [activeLessonId]);
-
-  const rawMaterials = useLiveQuery(async () => {
-    if (!activeLessonId || !activeCourseId) return [];
-    const assignments = await db.assignments.where('lesson_id').equals(activeLessonId).toArray();
-    const matIds = [...new Set(assignments.map(a => a.material_id).filter(Boolean))];
-    if (matIds.length === 0) return [];
-    const mats = await Promise.all(matIds.map(id => db.materials.get(id)));
-    return mats.filter(Boolean) as NonNullable<typeof mats[0]>[];
-  }, [activeLessonId, lessonAssignments]);
-
-  // Student progress stats per course
-  const courseStatsMap = useLiveQuery(async () => {
-    if (!courses || courses.length === 0) return {};
-    const map: Record<number, { total: number; completed: number; pct: number }> = {};
-    for (const c of courses) {
-      const asgns = await db.assignments.where('course_id').equals(c.id!).toArray();
-      const real = asgns.filter(a => !JSON.parse(a.content_json)?._placeholder);
-      const total = real.length;
-      let completed = 0;
-      for (const a of real) {
-        const p = await db.student_progress.where('assignment_id').equals(a.id!).first();
-        if (p?.status === 'completed') completed++;
-      }
-      map[c.id!] = { total, completed, pct: total > 0 ? Math.round((completed / total) * 100) : 0 };
-    }
-    return map;
+  // ── Compute courseStatsMap from assignments ───────────────────────────────
+  useEffect(() => {
+    if (!supabase || courses.length === 0) { setCourseStatsMap({}); return; }
+    supabase
+      .from('assignments')
+      .select('course_id, content_json')
+      .in('course_id', courses.map(c => c.id))
+      .then(({ data }) => {
+        const map: Record<string, { total: number; completed: number; pct: number }> = {};
+        for (const course of courses) {
+          const asgns = (data || []).filter(
+            (a: any) => a.course_id === course.id && !a.content_json?._placeholder
+          );
+          map[course.id] = { total: asgns.length, completed: 0, pct: 0 };
+        }
+        setCourseStatsMap(map);
+      });
   }, [courses]);
 
-  // Lesson progress counts for course column
-  const lessonProgressMap = useLiveQuery(async () => {
-    if (!lessons || lessons.length === 0) return {};
-    const map: Record<number, { materials: number; hasContent: boolean }> = {};
-    for (const l of lessons) {
-      const asgns = await db.assignments.where('lesson_id').equals(l.id!).toArray();
-      const matIds = [...new Set(asgns.map(a => a.material_id).filter(Boolean))];
-      const hasContent = asgns.some(a => !JSON.parse(a.content_json)?._placeholder);
-      map[l.id!] = { materials: matIds.length, hasContent };
-    }
-    return map;
-  }, [lessons]);
+  // ── Load lessons when course changes ─────────────────────────────────────
+  useEffect(() => {
+    if (!activeCourseId) { setLessons([]); setLessonProgressMap({}); return; }
+    getLessons(activeCourseId).then(async (ls) => {
+      setLessons(ls);
 
-  // ── Course handlers ──────────────────────────────────────────────────────
+      if (!supabase || ls.length === 0) { setLessonProgressMap({}); return; }
+
+      // Batch load materials + assignments for lesson stats
+      const lessonIds = ls.map(l => l.id);
+      const [{ data: mats }, { data: asgns }] = await Promise.all([
+        supabase.from('materials').select('id, lesson_id').in('lesson_id', lessonIds),
+        supabase.from('assignments').select('lesson_id, material_id, content_json').in('lesson_id', lessonIds),
+      ]);
+
+      const pmap: Record<string, { materials: number; hasContent: boolean }> = {};
+      for (const lesson of ls) {
+        const lessonMats = (mats || []).filter((m: any) => m.lesson_id === lesson.id);
+        const lessonAsgns = (asgns || []).filter((a: any) => a.lesson_id === lesson.id);
+        const hasContent = lessonAsgns.some((a: any) => !a.content_json?._placeholder);
+        pmap[lesson.id] = { materials: lessonMats.length, hasContent };
+      }
+      setLessonProgressMap(pmap);
+    });
+  }, [activeCourseId, refreshKey]);
+
+  // ── Load assignments + materials when lesson changes ──────────────────────
+  useEffect(() => {
+    if (!activeLessonId) {
+      setLessonAssignments([]);
+      setLessonMaterials([]);
+      return;
+    }
+
+    Promise.all([
+      getAssignments(activeLessonId),
+      getMaterials(activeLessonId),
+    ]).then(([asgns, mats]) => {
+      setLessonAssignments(asgns);
+      setLessonMaterials(mats);
+
+      // Reconstruct generatedContent from existing Supabase assignments
+      const base: GeneratedContent = { flashcards: [], podcast: null, quiz: null, clinical: null, presentation: null };
+      let found = false;
+      for (const a of asgns) {
+        if (a.content_json?._placeholder) continue;
+        found = true;
+        if (a.type === 'flashcards') base.flashcards = a.content_json;
+        else if (a.type === 'quiz') base.quiz = a.content_json;
+        else if (a.type === 'podcast') base.podcast = a.content_json;
+        else if (a.type === 'clinical') base.clinical = a.content_json;
+        else if (a.type === 'presentation') base.presentation = a.content_json;
+      }
+      const lesson = lessons.find(l => l.id === activeLessonId);
+      const course = courses.find(c => c.id === activeCourseId);
+      base.topic = lesson?.title;
+      base.subject = course?.subject;
+      if (found) setGeneratedContent(base);
+      else setGeneratedContent(null);
+    });
+  }, [activeLessonId, refreshKey]);
+
+  // ── Course handlers ───────────────────────────────────────────────────────
   const handleCreateCourse = async () => {
     if (!newCourseTitle.trim()) { toast.error("Kurs nomini kiriting"); return; }
-    const id = await db.courses.add({
-      title: newCourseTitle.trim(),
-      subject: newCourseSubject,
-      description: newCourseDesc.trim() || undefined,
-      teacher_name: profName,
-      created_at: Date.now(),
-      is_active: 1,
-    });
-    setActiveCourseId(id as number);
-    setActiveLessonId(null);
-    setGeneratedContent(null);
-    setNewCourseTitle('');
-    setNewCourseDesc('');
-    setShowCourseForm(false);
-    toast.success(`"${newCourseTitle}" kursi yaratildi`);
-  };
-
-  const handleDeleteCourse = async (id: number) => {
-    // Cascade delete: lessons → assignments → then course
-    const lsns = await db.lessons.where('course_id').equals(id).toArray();
-    for (const l of lsns) {
-      const asgns = await db.assignments.where('lesson_id').equals(l.id!).toArray();
-      await db.assignments.bulkDelete(asgns.map(a => a.id!));
+    if (!user?.id) { toast.error("Tizimga kiring"); return; }
+    try {
+      const course = await createCourse({
+        title: newCourseTitle.trim(),
+        subject: newCourseSubject,
+        description: newCourseDesc.trim() || undefined,
+        teacherId: user.id,
+      });
+      if (course) setActiveCourseId(course.id);
+      setActiveLessonId(null);
+      setGeneratedContent(null);
+      setNewCourseTitle('');
+      setNewCourseDesc('');
+      setShowCourseForm(false);
+      toast.success(`"${newCourseTitle}" kursi yaratildi`);
+      refresh();
+    } catch (err: any) {
+      toast.error(err?.message || "Kurs yaratishda xatolik");
     }
-    await db.lessons.where('course_id').equals(id).delete();
-    await db.courses.delete(id);
-    if (activeCourseId === id) { setActiveCourseId(null); setActiveLessonId(null); setGeneratedContent(null); }
-    setDeleteCourseId(null);
-    toast.success("Kurs o'chirildi");
   };
 
-  // ── Lesson handlers ──────────────────────────────────────────────────────
+  const handleDeleteCourse = async (id: string) => {
+    try {
+      await deleteCourse(id);
+      if (activeCourseId === id) {
+        setActiveCourseId(null);
+        setActiveLessonId(null);
+        setGeneratedContent(null);
+      }
+      setDeleteCourseId(null);
+      toast.success("Kurs o'chirildi");
+      refresh();
+    } catch (err: any) {
+      toast.error(err?.message || "O'chirishda xatolik");
+    }
+  };
+
+  // ── Lesson handlers ───────────────────────────────────────────────────────
   const handleCreateLesson = async () => {
     if (!newLessonTitle.trim()) { toast.error("Dars nomini kiriting"); return; }
     if (!activeCourseId) { toast.error("Avval kurs tanlang"); return; }
-    const count = await db.lessons.where('course_id').equals(activeCourseId).count();
-    const id = await db.lessons.add({
-      course_id: activeCourseId,
-      title: newLessonTitle.trim(),
-      topic: newLessonTitle.trim(),
-      order_index: count,
-      created_at: Date.now(),
-    } as LessonRow);
-    setActiveLessonId(id as number);
-    setGeneratedContent(null);
-    setNewLessonTitle('');
-    setShowLessonForm(false);
-    toast.success(`"${newLessonTitle}" darsi qo'shildi`);
+    try {
+      const lesson = await createLesson({
+        courseId: activeCourseId,
+        title: newLessonTitle.trim(),
+        orderIndex: lessons.length,
+      });
+      if (lesson) {
+        setActiveLessonId(lesson.id);
+        setGeneratedContent(null);
+      }
+      setNewLessonTitle('');
+      setShowLessonForm(false);
+      toast.success(`"${newLessonTitle}" darsi qo'shildi`);
+      refresh();
+    } catch (err: any) {
+      toast.error(err?.message || "Dars qo'shishda xatolik");
+    }
   };
 
-  const handleDeleteLesson = async (id: number) => {
-    const asgns = await db.assignments.where('lesson_id').equals(id).toArray();
-    await db.assignments.bulkDelete(asgns.map(a => a.id!));
-    await db.lessons.delete(id);
-    if (activeLessonId === id) { setActiveLessonId(null); setGeneratedContent(null); }
-    setDeleteLessonId(null);
-    toast.success("Dars o'chirildi");
+  const handleDeleteLesson = async (id: string) => {
+    try {
+      await deleteLesson(id);
+      if (activeLessonId === id) {
+        setActiveLessonId(null);
+        setGeneratedContent(null);
+      }
+      setDeleteLessonId(null);
+      toast.success("Dars o'chirildi");
+      refresh();
+    } catch (err: any) {
+      toast.error(err?.message || "O'chirishda xatolik");
+    }
   };
 
-  const handleMoveLesson = async (lessonId: number, dir: 'up' | 'down') => {
-    if (!lessons) return;
+  const handleMoveLesson = async (lessonId: string, dir: 'up' | 'down') => {
     const idx = lessons.findIndex(l => l.id === lessonId);
     const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
     if (swapIdx < 0 || swapIdx >= lessons.length) return;
     const a = lessons[idx];
     const b = lessons[swapIdx];
-    await db.lessons.update(a.id!, { order_index: b.order_index });
-    await db.lessons.update(b.id!, { order_index: a.order_index });
+    await Promise.all([
+      updateLessonOrder(a.id, b.order_index),
+      updateLessonOrder(b.id, a.order_index),
+    ]);
+    refresh();
   };
 
-  // ── Upload handler ───────────────────────────────────────────────────────
+  // ── Select lesson ─────────────────────────────────────────────────────────
+  const handleSelectLesson = (lessonId: string) => {
+    setActiveLessonId(lessonId);
+    setGeneratedContent(null);
+    setShowFlashcardStudy(false);
+    setActiveTool('overview');
+  };
+
+  // ── Upload handler ────────────────────────────────────────────────────────
   const handleUploadMaterial = async () => {
-    if (!activeCourseId) { toast.error("Avval kurs tanlang"); return; }
-    if (!activeLessonId) { toast.error("Avval dars tanlang"); return; }
+    if (!activeCourseId || !activeLessonId) { toast.error("Kurs va dars tanlang"); return; }
     if (!uploadTopic.trim()) { toast.error("Material nomini kiriting"); return; }
+    if (!user?.id) { toast.error("Tizimga kiring"); return; }
 
     setIsUploading(true);
     try {
-      let ingestResult;
+      let fullText = '';
+      let type = 'text';
+
       if (uploadTab === 'file') {
         if (!selectedFile) { toast.error("Fayl tanlang"); return; }
-        ingestResult = await ingestFile(selectedFile);
+        const result = await extractFileText(selectedFile);
+        fullText = result.fullText;
+        type = result.type;
       } else if (uploadTab === 'url') {
         if (!urlInput.trim()) { toast.error("URL kiriting"); return; }
-        ingestResult = await ingestURL(urlInput.trim());
+        const result = await extractURLText(urlInput.trim());
+        fullText = result.fullText;
+        type = result.type;
       } else {
         if (!textInput.trim()) { toast.error("Matn kiriting"); return; }
-        ingestResult = await ingestTextService(uploadTopic.trim(), textInput.trim(), 'text');
+        fullText = textInput.trim();
+        type = 'text';
       }
 
-      const { materialId } = ingestResult;
-      await db.materials.update(materialId, { course_id: activeCourseId });
+      if (!fullText.trim()) throw new Error("Material bo'sh bo'lmasligi kerak");
 
-      const existingCount = await db.assignments.where('lesson_id').equals(activeLessonId!).count();
-      await db.assignments.add({
-        course_id: activeCourseId!,
-        lesson_id: activeLessonId!,
-        material_id: materialId,
+      // Get auth token for backend ingest
+      const { data: { session } } = await supabase!.auth.getSession();
+      const token = session?.access_token;
+      if (!token) throw new Error("Sessiya muddati tugagan. Qayta kiring.");
+
+      // Call backend: chunk + embed + store in Supabase
+      const { materialId } = await ingestMaterialToSupabase({
+        courseId: activeCourseId,
+        lessonId: activeLessonId,
+        title: uploadTopic.trim(),
+        type,
+        fullText,
+        token,
+      });
+
+      // Create a placeholder assignment to show material exists
+      const existingCount = lessonAssignments.length;
+      await createAssignment({
+        courseId: activeCourseId,
+        lessonId: activeLessonId,
+        materialId,
         title: uploadTopic.trim(),
         type: 'presentation',
-        content_json: JSON.stringify({ _placeholder: true }),
-        assigned_at: Date.now(),
-        order_index: existingCount,
+        contentJson: { _placeholder: true },
+        orderIndex: existingCount,
       });
 
       setShowUploadModal(false);
@@ -286,27 +384,26 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
       setTextInput('');
       setUploadTopic('');
       toast.success("Material qo'shildi");
-    } catch (err) {
+      refresh();
+    } catch (err: any) {
       console.error(err);
-      toast.error("Xatolik yuz berdi");
+      toast.error(err?.message || "Material yuklashda xatolik yuz berdi");
     } finally {
       setIsUploading(false);
     }
   };
 
-  // ── Generate all content ─────────────────────────────────────────────────
+  // ── Generate all content ──────────────────────────────────────────────────
   const handleGenerateAll = async (regenerateType?: Tool) => {
-    if (!activeLessonId || !activeCourseId) return;
+    if (!activeLessonId || !activeCourseId || !supabase) return;
 
-    const assignments = await db.assignments.where('lesson_id').equals(activeLessonId).toArray();
-    const matIds = [...new Set(assignments.map(a => a.material_id).filter(Boolean))];
-    if (matIds.length === 0) { toast.error("Avval material qo'shing"); return; }
+    // Use lessonMaterials for text (already loaded from Supabase)
+    if (lessonMaterials.length === 0) { toast.error("Avval material qo'shing"); return; }
 
-    const materials = await Promise.all(matIds.map(id => db.materials.get(id)));
-    const validMats = materials.filter(Boolean) as NonNullable<typeof materials[0]>[];
-    const combinedText = validMats.map(m => m.full_text).join('\n\n---\n\n');
+    const combinedText = lessonMaterials.map(m => m.full_text).join('\n\n---\n\n');
     const topic   = activeLesson?.title ?? 'Mavzu';
     const subject = activeCourse?.subject ?? 'Tibbiyot';
+    const matId   = lessonMaterials[0]?.id;
 
     setIsGenerating(true);
     setRegenType(regenerateType ?? null);
@@ -316,9 +413,8 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
       if (regenerateType) {
         // Faqat bitta turni qayta yaratish
         setGenerateStep(`${regenerateType} qayta yaratilmoqda...`);
-        const dbTypeToDelete = regenerateType === 'slides' ? 'presentation' : regenerateType;
-        const oldOfType = assignments.filter(a => a.type === dbTypeToDelete);
-        await db.assignments.bulkDelete(oldOfType.map(a => a.id!));
+        const dbType = regenerateType === 'slides' ? 'presentation' : regenerateType;
+        await deleteAssignmentsByType(activeLessonId, dbType);
 
         let data: any = null;
         if (regenerateType === 'flashcards') data = await generateFlashcards(subject, topic, combinedText);
@@ -329,27 +425,21 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
 
         if (data) {
           const labels: Record<string, string> = { flashcards: 'Flashcards', quiz: 'Test', podcast: 'Podcast', clinical: 'Klinik Keis', slides: 'Prezentatsiya' };
-          // 'slides' tool → 'presentation' DB type
-          const dbType: AssignmentRow['type'] = regenerateType === 'slides' ? 'presentation' : regenerateType as AssignmentRow['type'];
-          // 'slides' tool → 'presentation' GeneratedContent key
-          const contentKey = regenerateType === 'slides' ? 'presentation' : regenerateType;
-          await db.assignments.add({
-            course_id: activeCourseId!,
-            lesson_id: activeLessonId!,
-            material_id: matIds[0],
+          await createAssignment({
+            courseId: activeCourseId,
+            lessonId: activeLessonId,
+            materialId: matId,
             title: `${topic} — ${labels[regenerateType]}`,
-            type: dbType,
-            content_json: JSON.stringify(data),
-            assigned_at: Date.now(),
-            order_index: assignments.length,
+            type: dbType as any,
+            contentJson: data,
+            orderIndex: lessonAssignments.length,
           });
+          const contentKey = regenerateType === 'slides' ? 'presentation' : regenerateType;
           setGeneratedContent(prev => prev ? { ...prev, [contentKey]: data } : null);
           toast.success(`${labels[regenerateType]} qayta yaratildi`);
         }
       } else {
-        // Hammasi
-        await db.assignments.bulkDelete(assignments.map(a => a.id!));
-
+        // Hammasi — avval generatsiya, keyin atomik almashtirish
         setGenerateStep('flashcards');
         const flashcards = await generateFlashcards(subject, topic, combinedText);
         setCompletedSteps(prev => new Set([...prev, 'flashcards']));
@@ -370,70 +460,70 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
         const presentation = await generatePresentation(topic, combinedText);
         setCompletedSteps(prev => new Set([...prev, 'slides']));
 
-        const types: Array<{ type: AssignmentRow['type']; title: string; data: any }> = [
+        // Eski non-placeholder assignmentlarni o'chirib, yangilarini qo'shamiz
+        const { data: existing } = await supabase
+          .from('assignments')
+          .select('id, content_json')
+          .eq('lesson_id', activeLessonId);
+
+        const nonPlaceholderIds = (existing || [])
+          .filter((a: any) => !a.content_json?._placeholder)
+          .map((a: any) => a.id);
+
+        if (nonPlaceholderIds.length > 0) {
+          await supabase.from('assignments').delete().in('id', nonPlaceholderIds);
+        }
+
+        const types: { type: string; title: string; data: any }[] = [
           { type: 'flashcards',   title: `${topic} — Flashcards`,    data: flashcards },
           { type: 'quiz',         title: `${topic} — Test`,          data: quiz },
           { type: 'podcast',      title: `${topic} — Podcast`,       data: podcast },
           { type: 'clinical',     title: `${topic} — Klinik Keis`,   data: clinical },
           { type: 'presentation', title: `${topic} — Prezentatsiya`, data: presentation },
         ];
+
+        const currentCount = (existing || []).filter((a: any) => a.content_json?._placeholder).length;
         for (let i = 0; i < types.length; i++) {
-          const a = types[i];
-          if (a.data) {
-            await db.assignments.add({
-              course_id: activeCourseId!,
-              lesson_id: activeLessonId!,
-              material_id: matIds[0],
-              title: a.title,
-              type: a.type,
-              content_json: JSON.stringify(a.data),
-              assigned_at: Date.now(),
-              order_index: i,
+          if (types[i].data) {
+            await createAssignment({
+              courseId: activeCourseId,
+              lessonId: activeLessonId,
+              materialId: matId,
+              title: types[i].title,
+              type: types[i].type as any,
+              contentJson: types[i].data,
+              orderIndex: currentCount + i,
             });
           }
         }
-        setGeneratedContent({ flashcards, podcast: podcast as AudioPodcast, quiz, clinical: clinical as ClinicalCase | null, presentation: presentation as Presentation, topic, subject });
+
+        setGeneratedContent({
+          flashcards,
+          podcast: podcast as AudioPodcast,
+          quiz,
+          clinical: clinical as ClinicalCase | null,
+          presentation: presentation as Presentation,
+          topic,
+          subject,
+        });
         setActiveTool('overview');
         toast.success("Kontent yaratildi!");
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      toast.error("Xatolik yuz berdi");
+      const msg = err?.status === 429
+        ? "AI serveriga juda ko'p so'rov. Biroz kutib qayta urinib ko'ring."
+        : err?.message || "Kontent yaratishda xatolik yuz berdi";
+      toast.error(msg);
     } finally {
       setIsGenerating(false);
       setGenerateStep('');
       setRegenType(null);
+      refresh();
     }
   };
 
-  // Load existing content when lesson selected
-  const handleSelectLesson = async (lessonId: number) => {
-    setActiveLessonId(lessonId);
-    setGeneratedContent(null);
-    setShowFlashcardStudy(false);
-    setActiveTool('overview');
-
-    // Load existing assignments into state
-    const asgns = await db.assignments.where('lesson_id').equals(lessonId).toArray();
-    const base: GeneratedContent = { flashcards: [], podcast: null, quiz: null, clinical: null, presentation: null };
-    let found = false;
-    for (const a of asgns) {
-      const data = JSON.parse(a.content_json);
-      if (data?._placeholder) continue;
-      found = true;
-      if (a.type === 'flashcards') base.flashcards = data;
-      else if (a.type === 'quiz')   base.quiz = data;
-      else if (a.type === 'podcast') base.podcast = data;
-      else if (a.type === 'clinical') base.clinical = data;
-      else if (a.type === 'presentation') base.presentation = data;
-    }
-    const lesson = await db.lessons.get(lessonId);
-    base.topic = lesson?.title;
-    base.subject = activeCourse?.subject;
-    if (found) setGeneratedContent(base);
-  };
-
-  // ── Helpers ──────────────────────────────────────────────────────────────
+  // ── Helpers ───────────────────────────────────────────────────────────────
   const handleFileSelect = (file: File) => {
     setSelectedFile(file);
     if (!uploadTopic) setUploadTopic(file.name.replace(/\.[^.]+$/, ''));
@@ -585,7 +675,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
         <div className="px-4 py-4 border-b border-border-custom flex items-center justify-between">
           <div>
             <p className="text-[10px] font-black text-text-3 uppercase tracking-widest">Kurslar</p>
-            <p className="text-xs text-text-3 mt-0.5">{courses?.length ?? 0} ta</p>
+            <p className="text-xs text-text-3 mt-0.5">{courses.length} ta</p>
           </div>
           <button onClick={() => { setShowCourseForm(v => !v); }}
             className="w-7 h-7 rounded-lg bg-med-blue/10 hover:bg-med-blue/20 flex items-center justify-center text-med-blue transition-colors"
@@ -631,7 +721,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
         {/* Course list */}
         <ScrollArea className="flex-1">
           <div className="p-2 space-y-1">
-            {!courses || courses.length === 0 ? (
+            {courses.length === 0 ? (
               <div className="py-8 text-center space-y-2">
                 <BookOpen className="w-8 h-8 text-text-3/30 mx-auto" />
                 <p className="text-xs text-text-3">Hali kurs yo'q</p>
@@ -649,7 +739,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                         ? 'bg-med-blue/10 border-med-blue/20'
                         : 'border-transparent hover:bg-bg-secondary hover:border-border-custom')}
                     onClick={() => {
-                      setActiveCourseId(course.id!);
+                      setActiveCourseId(course.id);
                       setActiveLessonId(null);
                       setGeneratedContent(null);
                       setShowCourseForm(false);
@@ -662,26 +752,19 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                         {course.subject}
                       </span>
                       {(() => {
-                        const stats = courseStatsMap?.[course.id!];
+                        const stats = courseStatsMap?.[course.id];
                         if (!stats || stats.total === 0) return null;
                         return (
                           <div className="mt-1.5 space-y-0.5">
                             <div className="flex items-center justify-between text-[10px] text-text-3">
-                              <span>{stats.completed}/{stats.total}</span>
-                              <span className={stats.pct === 100 ? 'text-med-green font-bold' : ''}>{stats.pct}%</span>
-                            </div>
-                            <div className="h-1 bg-bg-secondary rounded-full overflow-hidden">
-                              <div
-                                className={cn('h-full rounded-full transition-all', stats.pct === 100 ? 'bg-med-green' : 'bg-med-blue')}
-                                style={{ width: `${stats.pct}%` }}
-                              />
+                              <span>{stats.total} topshiriq</span>
                             </div>
                           </div>
                         );
                       })()}
                     </div>
                     <button
-                      onClick={e => { e.stopPropagation(); setDeleteCourseId(course.id!); }}
+                      onClick={e => { e.stopPropagation(); setDeleteCourseId(course.id); }}
                       className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-text-3 hover:text-med-red transition-all">
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -696,8 +779,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
         <div className="border-t border-border-custom">
           {showProfForm ? (
             <div className="p-3 space-y-2">
-              <Input placeholder="Ism Familiya" className="bg-bg-primary border-border-custom h-8 text-xs"
-                value={profName} onChange={e => setProfName(e.target.value)} />
+              <div className="text-xs text-text-3 truncate px-1">{profName}</div>
               <Input placeholder="Fan" className="bg-bg-primary border-border-custom h-8 text-xs"
                 value={profSubject} onChange={e => setProfSubject(e.target.value)} />
               <Input placeholder="Universitet" className="bg-bg-primary border-border-custom h-8 text-xs"
@@ -784,7 +866,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
             {/* Lesson list */}
             <ScrollArea className="flex-1">
               <div className="p-2 space-y-1">
-                {!lessons || lessons.length === 0 ? (
+                {lessons.length === 0 ? (
                   <div className="py-8 text-center space-y-2">
                     <p className="text-xs text-text-3">Hali dars yo'q</p>
                     <button onClick={() => setShowLessonForm(true)}
@@ -793,7 +875,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                 ) : (
                   lessons.map((lesson, li) => {
                     const isActive = activeLessonId === lesson.id;
-                    const info = lessonProgressMap?.[lesson.id!];
+                    const info = lessonProgressMap?.[lesson.id];
                     return (
                       <div key={lesson.id}
                         className={cn('group relative rounded-xl transition-all border',
@@ -801,7 +883,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                             ? 'bg-med-blue/10 border-med-blue/20'
                             : 'border-transparent hover:bg-bg-secondary hover:border-border-custom')}>
                         <button className="w-full text-left px-3 py-2.5 pr-16"
-                          onClick={() => handleSelectLesson(lesson.id!)}>
+                          onClick={() => handleSelectLesson(lesson.id)}>
                           <div className="flex items-start gap-2">
                             <span className={cn('text-[10px] font-black mt-0.5 shrink-0',
                               isActive ? 'text-med-blue' : 'text-text-3')}>
@@ -826,16 +908,16 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
 
                         {/* Action buttons */}
                         <div className="absolute right-2 top-1/2 -translate-y-1/2 flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button onClick={() => handleMoveLesson(lesson.id!, 'up')} disabled={li === 0}
+                          <button onClick={() => handleMoveLesson(lesson.id, 'up')} disabled={li === 0}
                             className="w-5 h-5 flex items-center justify-center rounded text-text-3 hover:text-text-1 disabled:opacity-20">
                             <ArrowUp className="w-3 h-3" />
                           </button>
-                          <button onClick={() => handleMoveLesson(lesson.id!, 'down')}
-                            disabled={li === (lessons?.length ?? 0) - 1}
+                          <button onClick={() => handleMoveLesson(lesson.id, 'down')}
+                            disabled={li === lessons.length - 1}
                             className="w-5 h-5 flex items-center justify-center rounded text-text-3 hover:text-text-1 disabled:opacity-20">
                             <ArrowDown className="w-3 h-3" />
                           </button>
-                          <button onClick={() => setDeleteLessonId(lesson.id!)}
+                          <button onClick={() => setDeleteLessonId(lesson.id)}
                             className="w-5 h-5 flex items-center justify-center rounded text-text-3 hover:text-med-red">
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -851,10 +933,10 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
             {activeLessonId && (
               <div className="p-3 border-t border-border-custom space-y-2">
                 {/* Materials list */}
-                {rawMaterials && rawMaterials.length > 0 && (
+                {lessonMaterials.length > 0 && (
                   <div className="space-y-1">
                     <p className="text-[10px] font-bold text-text-3 uppercase tracking-widest">Materiallar</p>
-                    {rawMaterials.map(mat => {
+                    {lessonMaterials.map(mat => {
                       const isExpanded = expandedMaterialId === mat.id;
                       const preview = mat.full_text.split(/\s+/).slice(0, 500).join(' ');
                       const hasMore = mat.full_text.split(/\s+/).length > 500;
@@ -865,15 +947,18 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                             <FileText className="w-3 h-3 text-text-3 shrink-0" />
                             <p className="text-[11px] text-text-2 flex-1 truncate">{mat.title}</p>
                             <button
-                              onClick={() => setExpandedMaterialId(isExpanded ? null : mat.id!)}
+                              onClick={() => setExpandedMaterialId(isExpanded ? null : mat.id)}
                               className="text-text-3 hover:text-med-blue transition-colors shrink-0"
                               title="Matn ko'rish">
                               <ChevronDown className={cn('w-3 h-3 transition-transform', isExpanded && 'rotate-180')} />
                             </button>
                             <button onClick={async () => {
-                              await db.materials.delete(mat.id!);
-                              const related = await db.assignments.where('material_id').equals(mat.id!).toArray();
-                              await db.assignments.bulkDelete(related.map(a => a.id!));
+                              if (!supabase) return;
+                              await supabase.from('assignments').delete()
+                                .eq('lesson_id', activeLessonId)
+                                .eq('material_id', mat.id);
+                              await supabase.from('materials').delete().eq('id', mat.id);
+                              refresh();
                             }} className="text-text-3 hover:text-med-red transition-colors shrink-0">
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -904,7 +989,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                   <Upload className="w-3 h-3" /> Material qo'shish
                 </button>
 
-                {rawMaterials && rawMaterials.length > 0 && (
+                {lessonMaterials.length > 0 && (
                   <button onClick={() => handleGenerateAll()}
                     disabled={isGenerating}
                     className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold bg-med-purple hover:bg-purple-700 text-white transition-all disabled:opacity-60">
@@ -931,7 +1016,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
             </h2>
             <p className="text-xs text-text-3 mt-0.5">
               {!activeLessonId
-                ? activeCourse ? `${activeCourse.subject} · ${lessons?.length ?? 0} ta dars` : 'Kurs tanlang'
+                ? activeCourse ? `${activeCourse.subject} · ${lessons.length} ta dars` : 'Kurs tanlang'
                 : generatedContent ? 'Kontent tayyor' : 'Material qo\'shing'}
             </p>
           </div>
@@ -987,13 +1072,13 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                 {/* Course stats */}
                 {(() => {
                   const stats = courseStatsMap?.[activeCourseId];
-                  const lessonCount = lessons?.length ?? 0;
+                  const lessonCount = lessons.length;
                   return (
                     <div className="grid grid-cols-3 gap-4">
                       {[
                         { label: 'Darslar', value: lessonCount, color: 'med-blue', icon: BookOpen },
                         { label: 'Topshiriqlar', value: stats?.total ?? 0, color: 'med-purple', icon: ListChecks },
-                        { label: 'Bajarildi', value: `${stats?.pct ?? 0}%`, color: stats?.pct === 100 ? 'med-green' : 'med-yellow', icon: Check },
+                        { label: 'Tayyor', value: stats?.total ? '✓' : '—', color: 'med-green', icon: Check },
                       ].map((s, i) => (
                         <div key={i} className="bg-bg-secondary/40 border border-border-custom rounded-2xl p-4 text-center space-y-2">
                           <div className={`w-10 h-10 rounded-xl bg-${s.color}/10 flex items-center justify-center mx-auto`}>
@@ -1007,43 +1092,16 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                   );
                 })()}
 
-                {/* Progress bar */}
-                {(() => {
-                  const stats = courseStatsMap?.[activeCourseId];
-                  if (!stats || stats.total === 0) return null;
-                  return (
-                    <div className="bg-bg-secondary/40 border border-border-custom rounded-2xl p-5 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm font-bold">Student progressi</p>
-                        <span className={cn('text-sm font-black', stats.pct === 100 ? 'text-med-green' : 'text-text-2')}>
-                          {stats.completed}/{stats.total}
-                        </span>
-                      </div>
-                      <div className="h-2.5 bg-bg-secondary rounded-full overflow-hidden">
-                        <motion.div
-                          className={cn('h-full rounded-full', stats.pct === 100 ? 'bg-med-green' : 'bg-med-blue')}
-                          initial={{ width: 0 }}
-                          animate={{ width: `${stats.pct}%` }}
-                          transition={{ duration: 0.8 }}
-                        />
-                      </div>
-                      <p className="text-xs text-text-3">
-                        {stats.pct === 100 ? 'Barcha topshiriqlar bajarildi!' : `${stats.pct}% bajarildi`}
-                      </p>
-                    </div>
-                  );
-                })()}
-
                 {/* Lesson list summary */}
-                {lessons && lessons.length > 0 ? (
+                {lessons.length > 0 ? (
                   <div className="space-y-2">
                     <p className="text-xs font-black text-text-3 uppercase tracking-widest">Darslar</p>
                     <div className="space-y-2">
                       {lessons.map((l, li) => {
-                        const info = lessonProgressMap?.[l.id!];
+                        const info = lessonProgressMap?.[l.id];
                         return (
                           <button key={l.id}
-                            onClick={() => handleSelectLesson(l.id!)}
+                            onClick={() => handleSelectLesson(l.id)}
                             className="w-full flex items-center gap-3 p-3 rounded-xl border border-border-custom hover:border-med-blue/30 bg-bg-secondary/30 hover:bg-med-blue/5 transition-all text-left">
                             <span className="text-[11px] font-black text-text-3 w-5 shrink-0">
                               {String(li + 1).padStart(2, '0')}
@@ -1068,8 +1126,10 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col items-center justify-center py-12 space-y-4 text-center">
-                    <GraduationCap className="w-10 h-10 text-text-3/20" />
+                  <div className="flex flex-col items-center justify-center h-[40vh] space-y-5 text-center">
+                    <div className="w-16 h-16 bg-med-green/10 rounded-2xl flex items-center justify-center">
+                      <GraduationCap className="w-10 h-10 text-text-3/20" />
+                    </div>
                     <div>
                       <h3 className="text-lg font-bold">Dars qo'shing</h3>
                       <p className="text-text-3 text-sm mt-1">O'rta paneldan birinchi darsni qo'shing</p>
@@ -1091,23 +1151,23 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                 </div>
                 <div>
                   <h3 className="text-xl font-bold">
-                    {rawMaterials && rawMaterials.length > 0
-                      ? `${rawMaterials.length} ta material tayyor`
+                    {lessonMaterials.length > 0
+                      ? `${lessonMaterials.length} ta material tayyor`
                       : 'Material qo\'shing'}
                   </h3>
                   <p className="text-text-3 text-sm mt-1 max-w-sm">
-                    {rawMaterials && rawMaterials.length > 0
+                    {lessonMaterials.length > 0
                       ? 'O\'rta paneldagi "Kontent yaratish" tugmasini bosib AI kontent yarating'
                       : 'O\'rta paneldan material qo\'shing, keyin AI kontent yaratadi'}
                   </p>
                 </div>
-                {(!rawMaterials || rawMaterials.length === 0) && (
+                {lessonMaterials.length === 0 && (
                   <Button onClick={() => setShowUploadModal(true)}
                     className="bg-med-blue hover:bg-blue-600 rounded-xl px-6 h-10 font-bold flex items-center gap-2">
                     <Plus className="w-4 h-4" />Material qo'shish
                   </Button>
                 )}
-                {rawMaterials && rawMaterials.length > 0 && (
+                {lessonMaterials.length > 0 && (
                   <Button onClick={() => handleGenerateAll()}
                     className="bg-med-purple hover:bg-purple-700 rounded-xl px-6 h-10 font-bold flex items-center gap-2">
                     <Sparkles className="w-4 h-4" />Kontent yaratish

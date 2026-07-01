@@ -19,18 +19,28 @@ import Library from './components/Library';
 import CoursesListPage from './components/CoursesListPage';
 import CourseView from './components/CourseView';
 import LessonView from './components/LessonView';
+import AuthPage from './components/AuthPage';
+import { useAuth } from './hooks/useAuth';
+import { GraduationCap } from 'lucide-react';
 
 export type Page = 'dashboard' | 'learn' | 'vp' | 'library' | 'kg' | 'analytics' | 'cohort' | 'alerts' | 'pulse' | 'professor' | 'courses' | 'course' | 'lesson';
 export type Role = 'student' | 'instructor';
 
 export default function App() {
+  const { user, loading } = useAuth();
+
   const [currentPage, setCurrentPage] = useState<Page>('courses');
   const [role, setRole] = useState<Role>('student');
   const [learningTopic, setLearningTopic] = useState<string>('');
-  const [activeCourseId, setActiveCourseId] = useState<number | null>(null);
-  const [activeLessonId, setActiveLessonId] = useState<number | null>(null);
+  const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
+  const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
 
-  const navigateTo = (page: string, topic?: string, courseId?: number, lessonId?: number) => {
+  // Derive initial page/role from authenticated user role
+  const effectiveRole: Role = (user?.role === 'teacher' || user?.role === 'admin')
+    ? 'instructor'
+    : role;
+
+  const navigateTo = (page: string, topic?: string, courseId?: string, lessonId?: string) => {
     setCurrentPage(page as Page);
     if (topic) setLearningTopic(topic);
     else setLearningTopic('');
@@ -39,7 +49,7 @@ export default function App() {
   };
 
   const handleToggleRole = () => {
-    const next = role === 'student' ? 'instructor' : 'student';
+    const next = effectiveRole === 'student' ? 'instructor' : 'student';
     setRole(next);
     if (next === 'instructor') {
       setCurrentPage('professor');
@@ -47,6 +57,30 @@ export default function App() {
       setCurrentPage('courses');
     }
   };
+
+  // Loading screen
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-bg-primary flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <div className="w-12 h-12 bg-med-blue rounded-2xl flex items-center justify-center">
+            <GraduationCap className="w-6 h-6 text-white" />
+          </div>
+          <div className="w-6 h-6 border-2 border-med-blue border-t-transparent rounded-full animate-spin" />
+        </div>
+      </div>
+    );
+  }
+
+  // Auth gate
+  if (!user) {
+    return (
+      <>
+        <AuthPage />
+        <Toaster position="bottom-right" theme="dark" />
+      </>
+    );
+  }
 
   const renderPage = () => {
     switch (currentPage) {
@@ -65,7 +99,7 @@ export default function App() {
       case 'cohort':
       case 'alerts':
       case 'pulse':
-        if (role === 'student' && currentPage === 'cohort') {
+        if (effectiveRole === 'student' && currentPage === 'cohort') {
           return <CohortView onNavigate={navigateTo} />;
         }
         return <AcademicPanel initialTab={currentPage} />;
@@ -82,10 +116,14 @@ export default function App() {
         return (
           <CoursesListPage
             onSelectCourse={(id) => navigateTo('course', undefined, id)}
-            onGoToProfessor={() => {
-              setRole('instructor');
-              setCurrentPage('professor');
-            }}
+            onGoToProfessor={
+              effectiveRole === 'instructor'
+                ? () => {
+                    setRole('instructor');
+                    setCurrentPage('professor');
+                  }
+                : undefined
+            }
           />
         );
       case 'course':
@@ -126,7 +164,7 @@ export default function App() {
       <Sidebar
         currentPage={currentPage}
         onNavigate={navigateTo}
-        role={role}
+        role={effectiveRole}
         onToggleRole={handleToggleRole}
       />
       <div className="flex-1 flex flex-col min-w-0">
