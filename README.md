@@ -19,3 +19,4 @@ View your app in AI Studio: https://ai.studio/apps/acd889cd-9eed-4f57-84a0-73ada
 3. Run the app:
    `npm run dev`
 # medai
+# medaiplatform
