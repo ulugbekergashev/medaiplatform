@@ -147,6 +147,36 @@ export function newCardRow(
   };
 }
 
+/**
+ * Materializes a course-assigned flashcard set into Dexie (idempotent, keyed by
+ * `assignment_id`) so the FSRS scheduler actually tracks it — without this, cards
+ * shown via a course lesson never entered `db.flashcards`, so "Bugungi takrorlash"
+ * stayed permanently empty for course content. Returns cardIds in the same order
+ * as `cards`, for `<FlashcardStudy cardIds>`.
+ */
+export async function getOrCreateDeckCards(
+  assignmentId: string,
+  subject: string,
+  topic: string,
+  cards: { question: string; answer: string; hint?: string; source?: string; difficulty?: number }[],
+): Promise<number[]> {
+  const existingDeck = await db.decks.where('assignment_id').equals(assignmentId).first();
+  const deckId = existingDeck
+    ? existingDeck.id!
+    : await db.decks.add({
+        name: topic, subject, topic, assignment_id: assignmentId, created_at: Date.now(),
+      });
+
+  const existingCards = await db.flashcards.where('deck_id').equals(deckId).sortBy('id');
+  if (existingCards.length >= cards.length) {
+    return existingCards.slice(0, cards.length).map(c => c.id!);
+  }
+
+  const toAdd = cards.slice(existingCards.length).map(c => newCardRow(deckId, { ...c, concept: topic }));
+  const newIds = await db.flashcards.bulkAdd(toAdd, { allKeys: true }) as number[];
+  return [...existingCards.map(c => c.id!), ...newIds];
+}
+
 /** Quick retention forecast for a card. */
 export function retentionAt(card: FlashcardRow, days: number): number {
   if (card.stability <= 0) return 0;

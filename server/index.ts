@@ -3,7 +3,7 @@
  * All AI provider keys live here; the browser only ever talks to /api/*.
  */
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { env, assertAIConfigured, hasOpenRouter, hasGemini } from './env';
+import { env, assertAIConfigured, hasOpenRouter, hasGemini, hasGroq, hasCerebras } from './env';
 import { generateRouter } from './routes/generate';
 import { ttsRouter } from './routes/tts';
 import { embedRouter } from './routes/embed';
@@ -36,7 +36,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    providers: { openrouter: hasOpenRouter(), gemini: hasGemini() },
+    providers: { openrouter: hasOpenRouter(), gemini: hasGemini(), groq: hasGroq(), cerebras: hasCerebras() },
     models: { fast: chainFor('fast'), reason: chainFor('reason'), judge: chainFor('judge') },
     cache: cacheStats(),
     env: env.NODE_ENV,

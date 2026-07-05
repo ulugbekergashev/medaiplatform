@@ -20,6 +20,7 @@ import { Card } from './ui/card';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { cn } from '../lib/utils';
+import { deadlineInfo } from '../lib/deadline';
 
 interface CourseViewProps {
   courseId: string;
@@ -179,7 +180,7 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
         </button>
       </div>
 
-      <div className="flex-1 flex gap-6 overflow-hidden min-h-0">
+      <div className="flex-1 flex flex-col lg:flex-row gap-6 overflow-y-auto lg:overflow-hidden min-h-0">
         {/* LEFT: Gamified Scrolling Roadmap */}
         <div className="flex-1 bg-bg-card border-2 border-border-custom hover:border-border-custom/80 transition-colors rounded-3xl overflow-hidden shadow-2xl relative flex flex-col">
           {/* Header Block */}
@@ -247,6 +248,12 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
                             <div className="absolute right-full mr-6 text-right w-48 opacity-0 group-hover:opacity-100 xl:opacity-100 transition-opacity">
                               <p className="text-xs font-bold text-text-1">{lesson.title}</p>
                               <p className="text-[10px] text-text-3 uppercase">{cat.name}</p>
+                              {lesson.due_at && !done && (
+                                <p className={cn('text-[9px] font-black mt-0.5',
+                                  deadlineInfo(lesson.due_at).urgent ? 'text-med-red' : 'text-med-yellow')}>
+                                  {deadlineInfo(lesson.due_at).label}
+                                </p>
+                              )}
                             </div>
                           )}
 
@@ -294,6 +301,12 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
                             <div className="absolute left-full ml-6 text-left w-48 opacity-0 group-hover:opacity-100 xl:opacity-100 transition-opacity">
                               <p className="text-xs font-bold text-text-1">{lesson.title}</p>
                               <p className="text-[10px] text-text-3 uppercase">{cat.name}</p>
+                              {lesson.due_at && !done && (
+                                <p className={cn('text-[9px] font-black mt-0.5',
+                                  deadlineInfo(lesson.due_at).urgent ? 'text-med-red' : 'text-med-yellow')}>
+                                  {deadlineInfo(lesson.due_at).label}
+                                </p>
+                              )}
                             </div>
                           )}
                         </button>
@@ -314,7 +327,7 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 20 }}
-              className="w-[400px] shrink-0 bg-bg-card border-2 border-border-custom rounded-3xl p-6 shadow-2xl flex flex-col relative overflow-hidden"
+              className="w-full lg:w-[400px] shrink-0 bg-bg-card border-2 border-border-custom rounded-3xl p-6 shadow-2xl flex flex-col relative overflow-hidden"
             >
               {(() => {
                 const i = courseStructure.findIndex(s => s.lesson.id === selectedEntry.lesson.id);
@@ -354,6 +367,16 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
                       <span className="text-med-blue font-bold flex items-center gap-1"><Play className="w-4 h-4" /> O'rganishda...</span>
                     )}
                   </div>
+
+                  {selectedEntry.lesson.due_at && getLessonPct(selectedEntry.assignments) < 100 && (
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-text-3 font-bold">Muddat:</span>
+                      <span className={cn('font-bold flex items-center gap-1',
+                        deadlineInfo(selectedEntry.lesson.due_at).urgent ? 'text-med-red' : 'text-med-yellow')}>
+                        {deadlineInfo(selectedEntry.lesson.due_at).label}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-text-3 font-bold">Mukofot (XP):</span>
@@ -395,7 +418,7 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
                 ) : (
                   <>
                     <Button
-                      className="w-full h-14 bg-med-blue hover:bg-blue-600 rounded-2xl font-bold text-lg"
+                      className="w-full h-14 bg-med-teal hover:bg-teal-600 rounded-2xl font-bold text-lg"
                       onClick={() => onSelectLesson(selectedEntry.lesson.id)}
                     >
                       <BookOpen className="w-5 h-5 mr-2" />
@@ -409,7 +432,7 @@ export default function CourseView({ courseId, onBack, onSelectLesson }: CourseV
               </div>
             </motion.div>
           ) : (
-            <div className="w-[400px] shrink-0 bg-bg-card border-2 border-border-custom rounded-3xl shadow-lg flex items-center justify-center border-dashed">
+            <div className="w-full lg:w-[400px] shrink-0 bg-bg-card border-2 border-border-custom rounded-3xl shadow-lg flex items-center justify-center border-dashed">
               <p className="text-text-3">Ma'lumot ko'rish uchun mavzuni tanlang</p>
             </div>
           )}

@@ -1,4 +1,6 @@
 import Dexie, { Table } from 'dexie';
+import { supabase } from '../services/supabase';
+import { syncUserStats } from './supabase-data';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -8,6 +10,7 @@ export interface DeckRow {
   subject: string;
   topic: string;
   source_id?: number;
+  assignment_id?: string; // Supabase assignment UUID, when this deck mirrors a course flashcard set
   created_at: number;
 }
 
@@ -227,16 +230,29 @@ export async function initStats() {
   }
 }
 
+/** Fire-and-forget mirror of local XP/streak into Supabase (leaderboard). Never blocks or throws. */
+function syncStatsToSupabase(totalXp: number, level: number, streak: number) {
+  if (!supabase) return;
+  supabase.auth.getSession()
+    .then(({ data }) => {
+      const uid = data?.session?.user?.id;
+      if (uid) syncUserStats(uid, { totalXp, level, streak }).catch(() => {});
+    })
+    .catch(() => {});
+}
+
 export async function awardXP(amount: number) {
   const current = await db.user_stats.get('me');
   if (!current) {
+    const level = Math.floor(amount / 1000) + 1;
     await db.user_stats.add({
       id: 'me',
       total_xp: amount,
-      level: Math.floor(amount / 1000) + 1,
+      level,
       streak: 1,
       last_activity: Date.now()
     });
+    syncStatsToSupabase(amount, level, 1);
     return;
   }
 
@@ -260,6 +276,7 @@ export async function awardXP(amount: number) {
     streak: nextStreak,
     last_activity: now
   });
+  syncStatsToSupabase(nextXP, nextLevel, nextStreak);
 
   if (nextLevel > current.level) {
     return { leveledUp: true, level: nextLevel };

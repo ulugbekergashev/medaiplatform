@@ -110,7 +110,7 @@ export default function QuizModule({ quiz, onComplete, onBack }: QuizModuleProps
               setSelectedOption(null);
               setIsAnswered(false);
             }}
-            className="flex-1 h-16 bg-med-blue hover:bg-blue-600 rounded-2xl font-black text-lg flex items-center justify-center gap-3 shadow-2xl shadow-med-blue/40"
+            className="flex-1 h-16 bg-med-teal hover:bg-teal-600 rounded-2xl font-black text-lg flex items-center justify-center gap-3 shadow-2xl shadow-med-blue/40"
           >
             <RefreshCw className="w-6 h-6" /> Qayta urinish
           </Button>

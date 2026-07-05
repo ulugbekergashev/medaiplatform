@@ -5,12 +5,16 @@
   --font-sans: "Outfit", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-bg-primary: #0A0F1E;
-  --color-bg-secondary: #111827;
-  --color-bg-card: #161E2F;
-  --color-border-custom: #1E2D45;
-  --color-border-active: #3B82F6;
+  --color-bg-primary: #0B1120;
+  --color-bg-secondary: #111A2C;
+  --color-bg-card: #151F31;
+  --color-border-custom: #1F2B45;
+  --color-border-active: #14B8A6;
 
+  /* Primary — medical teal. Blue/purple remain as secondary accents. */
+  --color-med-teal: #14B8A6;
+  --color-med-teal-hover: #0D9488;
+  --color-med-teal-active: #2DD4BF;
   --color-med-blue: #3B82F6;
   --color-med-green: #10B981;
   --color-med-yellow: #F59E0B;
@@ -19,7 +23,7 @@
 
   --color-text-1: #F9FAFB;
   --color-text-2: #D1D5DB;
-  --color-text-3: #9CA3AF;
+  --color-text-3: #A8B3C5;
 }
 
 @layer base {
@@ -40,8 +44,8 @@
 }
 .card-hover:hover {
   transform: translateY(-3px);
-  border-color: rgba(37, 99, 235, 0.5) !important;
-  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.08);
+  border-color: rgba(20, 184, 166, 0.5) !important;
+  box-shadow: 0 8px 24px rgba(20, 184, 166, 0.08);
 }
 
 .glass-panel {
@@ -50,8 +54,8 @@
 
 /* ── Sidebar active item ── */
 .active-sidebar-item {
-  background: rgba(37, 99, 235, 0.15);
-  border-left: 3px solid #2563EB;
+  background: rgba(20, 184, 166, 0.15);
+  border-left: 3px solid #14B8A6;
   border-radius: 0 10px 10px 0;
   color: #ffffff;
   padding-left: calc(1rem - 3px); /* compensate for border */
@@ -114,11 +118,11 @@
 
 /* ── Primary button hover/active ── */
 .btn-primary {
-  background: #2563EB;
+  background: #14B8A6;
   color: #ffffff;
   transition: background 0.15s ease, transform 0.1s ease;
 }
-.btn-primary:hover  { background: #1d4ed8; }
+.btn-primary:hover  { background: #0D9488; }
 .btn-primary:active { transform: scale(0.97); }
 
 /* ── Toast fade-out (utility) ── */
@@ -213,7 +217,7 @@
     --card-foreground: #0A0F1E;
     --popover: #FFFFFF;
     --popover-foreground: #0A0F1E;
-    --primary: #3B82F6;
+    --primary: #0D9488;
     --primary-foreground: #FFFFFF;
     --secondary: #F3F4F6;
     --secondary-foreground: #111827;
@@ -224,27 +228,45 @@
     --destructive: #EF4444;
     --border: #E5E7EB;
     --input: #E5E7EB;
-    --ring: #3B82F6;
+    --ring: #0D9488;
     --radius: 0.75rem;
+
+    /* App-wide tokens (used directly as bg-bg-primary, text-text-1, etc.) — light mode */
+    --color-bg-primary: #F8FAFC;
+    --color-bg-secondary: #FFFFFF;
+    --color-bg-card: #FFFFFF;
+    --color-border-custom: #E2E8F0;
+    --color-text-1: #0F172A;
+    --color-text-2: #475569;
+    --color-text-3: #64748B;
 }
 
 .dark {
-    --background: #0A0F1E;
+    --background: #0B1120;
     --foreground: #F9FAFB;
-    --card: #161E2F;
+    --card: #151F31;
     --card-foreground: #F9FAFB;
-    --popover: #161E2F;
+    --popover: #151F31;
     --popover-foreground: #F9FAFB;
-    --primary: #3B82F6;
+    --primary: #14B8A6;
     --primary-foreground: #FFFFFF;
-    --secondary: #111827;
+    --secondary: #111A2C;
     --secondary-foreground: #F9FAFB;
-    --muted: #111827;
-    --muted-foreground: #9CA3AF;
+    --muted: #111A2C;
+    --muted-foreground: #A8B3C5;
     --accent: #1F2937;
     --accent-foreground: #F9FAFB;
     --destructive: #EF4444;
-    --border: #1E2D45;
-    --input: #1E2D45;
-    --ring: #3B82F6;
+    --border: #1F2B45;
+    --input: #1F2B45;
+    --ring: #14B8A6;
+
+    /* App-wide tokens — dark mode (matches the @theme defaults above) */
+    --color-bg-primary: #0B1120;
+    --color-bg-secondary: #111A2C;
+    --color-bg-card: #151F31;
+    --color-border-custom: #1F2B45;
+    --color-text-1: #F9FAFB;
+    --color-text-2: #D1D5DB;
+    --color-text-3: #A8B3C5;
 }

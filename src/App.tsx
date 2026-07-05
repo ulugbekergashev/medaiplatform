@@ -3,19 +3,19 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Toaster } from './components/ui/sonner';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import Dashboard from './components/Dashboard';
 import LearningModule from './components/LearningModule';
 import VirtualPatientModule from './components/VirtualPatientModule';
-import AcademicPanel from './components/AcademicPanel';
+import TeacherAnalytics from './components/TeacherAnalytics';
+import TeacherAnnouncements from './components/TeacherAnnouncements';
+import ReviewPage from './components/ReviewPage';
 import CohortView from './components/CohortView';
-import KnowledgeMap from './components/KnowledgeMap';
 import Analytics from './components/Analytics';
 import ProfessorPanel from './components/ProfessorPanel';
-import Library from './components/Library';
 import CoursesListPage from './components/CoursesListPage';
 import CourseView from './components/CourseView';
 import LessonView from './components/LessonView';
@@ -23,7 +23,9 @@ import AuthPage from './components/AuthPage';
 import { useAuth } from './hooks/useAuth';
 import { GraduationCap } from 'lucide-react';
 
-export type Page = 'dashboard' | 'learn' | 'vp' | 'library' | 'kg' | 'analytics' | 'cohort' | 'alerts' | 'pulse' | 'professor' | 'courses' | 'course' | 'lesson';
+export type Page =
+  | 'dashboard' | 'learn' | 'vp' | 'analytics' | 'cohort' | 'review'
+  | 'professor' | 'teacher-analytics' | 'announcements' | 'courses' | 'course' | 'lesson';
 export type Role = 'student' | 'instructor';
 
 export default function App() {
@@ -34,11 +36,22 @@ export default function App() {
   const [learningTopic, setLearningTopic] = useState<string>('');
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Derive initial page/role from authenticated user role
   const effectiveRole: Role = (user?.role === 'teacher' || user?.role === 'admin')
     ? 'instructor'
     : role;
+
+  // Boot: bir martalik boshlang'ich sahifa (auth-refresh sahifani uloqtirmasligi
+  // uchun ref guard — onAuthStateChange har refresh'da user'ni qayta set qiladi)
+  const bootedRef = useRef(false);
+  useEffect(() => {
+    if (!user || bootedRef.current) return;
+    bootedRef.current = true;
+    setCurrentPage(user.role === 'teacher' || user.role === 'admin' ? 'professor' : 'dashboard');
+  }, [user]);
 
   const navigateTo = (page: string, topic?: string, courseId?: string, lessonId?: string) => {
     setCurrentPage(page as Page);
@@ -90,19 +103,16 @@ export default function App() {
         return <LearningModule initialTopic={learningTopic} />;
       case 'vp':
         return <VirtualPatientModule onNavigate={navigateTo} />;
-      case 'library':
-        return <Library />;
-      case 'kg':
-        return <KnowledgeMap onNavigate={navigateTo} />;
       case 'analytics':
         return <Analytics />;
       case 'cohort':
-      case 'alerts':
-      case 'pulse':
-        if (effectiveRole === 'student' && currentPage === 'cohort') {
-          return <CohortView onNavigate={navigateTo} />;
-        }
-        return <AcademicPanel initialTab={currentPage} />;
+        return <CohortView onNavigate={navigateTo} />;
+      case 'review':
+        return <ReviewPage onNavigate={navigateTo} />;
+      case 'teacher-analytics':
+        return <TeacherAnalytics />;
+      case 'announcements':
+        return <TeacherAnnouncements />;
       case 'professor':
         return (
           <ProfessorPanel
@@ -115,6 +125,7 @@ export default function App() {
       case 'courses':
         return (
           <CoursesListPage
+            searchQuery={searchQuery}
             onSelectCourse={(id) => navigateTo('course', undefined, id)}
             onGoToProfessor={
               effectiveRole === 'instructor'
@@ -166,10 +177,16 @@ export default function App() {
         onNavigate={navigateTo}
         role={effectiveRole}
         onToggleRole={handleToggleRole}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
       />
       <div className="flex-1 flex flex-col min-w-0">
-        <Header />
-        <main className="flex-1 overflow-y-auto p-6 md:p-8">
+        <Header
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onMenuClick={() => setMobileNavOpen(true)}
+        />
+        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
           {renderPage()}
         </main>
       </div>

@@ -128,7 +128,7 @@ export default function PatientChat({ patient, onBack }: PatientChatProps) {
 
           <div className="flex gap-4">
             <Button onClick={() => { setEvaluation(null); setDiagnosis(''); setChatHistory([]); setNotes(''); setSuspectedDiagnoses([]); }}
-              className="flex-1 h-14 bg-med-blue hover:bg-blue-600 rounded-2xl font-black">
+              className="flex-1 h-14 bg-med-teal hover:bg-teal-600 rounded-2xl font-black">
               <RotateCcw className="w-5 h-5 mr-2" /> Qayta boshlash
             </Button>
             <Button variant="outline" onClick={onBack} className="flex-1 h-14 rounded-2xl border-white/10 font-black text-text-2">
@@ -209,7 +209,7 @@ export default function PatientChat({ patient, onBack }: PatientChatProps) {
             <button
               onClick={handleSendMessage}
               disabled={isTyping || !message.trim()}
-              className="w-12 h-12 bg-med-blue hover:bg-blue-600 rounded-2xl flex items-center justify-center text-white transition-all active:scale-95 disabled:opacity-30 shrink-0"
+              className="w-12 h-12 bg-med-teal hover:bg-teal-600 rounded-2xl flex items-center justify-center text-white transition-all active:scale-95 disabled:opacity-30 shrink-0"
             >
               <Send className="w-5 h-5" />
             </button>

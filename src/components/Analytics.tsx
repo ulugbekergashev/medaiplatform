@@ -9,50 +9,40 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { db } from '../lib/db';
+import { useEffect, useState } from 'react';
+import { useAuth } from '../hooks/useAuth';
+import {
+  getStudentDashboardData, getStudentActivitySummary,
+  StudentDashboardData, StudentActivitySummary,
+} from '../lib/supabase-data';
+
+const EMPTY_DASHBOARD: StudentDashboardData = {
+  courses: [], totalAssignments: 0, completedCount: 0, inProgressCount: 0,
+};
+const EMPTY_ACTIVITY: StudentActivitySummary = { completedCount: 0, quizAvg: 0, quizCount: 0, recent: [] };
 
 export default function Analytics() {
-  // ── Real data from IndexedDB ──────────────────────────────────────────────
+  const { user } = useAuth();
 
+  // ── Course/progress/quiz data — Supabase (shared source of truth) ─────────
+  const [dashData, setDashData] = useState<StudentDashboardData>(EMPTY_DASHBOARD);
+  const [activity, setActivity] = useState<StudentActivitySummary>(EMPTY_ACTIVITY);
+
+  useEffect(() => {
+    if (!user?.id) { setDashData(EMPTY_DASHBOARD); setActivity(EMPTY_ACTIVITY); return; }
+    getStudentDashboardData(user.id).then(setDashData).catch(console.error);
+    getStudentActivitySummary(user.id).then(setActivity).catch(console.error);
+  }, [user?.id]);
+
+  const courseProgress = dashData.courses;
+  const completedAssignments = activity.completedCount;
+  const quizStats = { avg: activity.quizAvg, count: activity.quizCount };
+  const recentActivity = activity.recent;
+
+  // ── Gamification (XP/streak) + FSRS study activity — device-local (Dexie) ─
   const userStats = useLiveQuery(() => db.user_stats.get('me'));
 
-  // Total completed assignments
-  const completedAssignments = useLiveQuery(async () => {
-    return db.student_progress.where('status').equals('completed').count();
-  });
-
-  // Quiz scores — average score from completed quiz assignments
-  const quizStats = useLiveQuery(async () => {
-    const completed = await db.student_progress
-      .where('status').equals('completed')
-      .filter(p => p.quiz_score !== undefined && p.quiz_score !== null)
-      .toArray();
-    if (completed.length === 0) return { avg: 0, count: 0 };
-    const total = completed.reduce((sum, p) => sum + (p.quiz_score ?? 0), 0);
-    return { avg: Math.round(total / completed.length), count: completed.length };
-  });
-
-  // Course progress breakdown
-  const courseProgress = useLiveQuery(async () => {
-    const courses = await db.courses.where('is_active').equals(1).toArray();
-    return Promise.all(courses.map(async c => {
-      const assignments = await db.assignments.where('course_id').equals(c.id!).toArray();
-      const total = assignments.length;
-      let completed = 0;
-      for (const a of assignments) {
-        const p = await db.student_progress.where('assignment_id').equals(a.id!).first();
-        if (p?.status === 'completed') completed++;
-      }
-      return {
-        name: c.title,
-        subject: c.subject,
-        score: total > 0 ? Math.round((completed / total) * 100) : 0,
-        completed,
-        total,
-      };
-    }));
-  });
-
-  // Last 7 days: reviews per day
+  // Last 7 days: flashcard reviews per day (FSRS study activity, local)
   const weeklyActivity = useLiveQuery(async () => {
     const days: { label: string; count: number }[] = [];
     const DAY_LABELS = ['Yak', 'Dush', 'Sesh', 'Chor', 'Pay', 'Jum', 'Shan'];
@@ -62,15 +52,15 @@ export default function Analytics() {
       d.setHours(0, 0, 0, 0);
       const end = new Date(d);
       end.setDate(end.getDate() + 1);
-      const count = await db.student_progress
-        .filter(p => p.status === 'completed' && !!p.completed_at && p.completed_at >= d.getTime() && p.completed_at < end.getTime())
+      const count = await db.reviews
+        .where('reviewed_at').between(d.getTime(), end.getTime(), true, false)
         .count();
       days.push({ label: DAY_LABELS[d.getDay()], count });
     }
     return days;
   });
 
-  // Mastery: concept breakdown
+  // Mastery: concept breakdown (local, derived from FSRS practice)
   const masteryData = useLiveQuery(async () => {
     const all = await db.mastery.orderBy('mastery').reverse().toArray();
     return {
@@ -78,20 +68,6 @@ export default function Analytics() {
       weak:   all.filter(m => m.mastery < 0.5),
       all:    all.slice(0, 8),
     };
-  });
-
-  // Recent activity (last 5 completed)
-  const recentActivity = useLiveQuery(async () => {
-    const recents = await db.student_progress
-      .where('status').equals('completed')
-      .filter(p => !!p.completed_at)
-      .toArray();
-    recents.sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0));
-    const top = recents.slice(0, 5);
-    return Promise.all(top.map(async p => {
-      const assignment = await db.assignments.get(p.assignment_id);
-      return { progress: p, assignment };
-    }));
   });
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -241,11 +217,7 @@ export default function Analytics() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-5">
-            {!courseProgress ? (
-              <div className="flex items-center justify-center h-32">
-                <div className="w-6 h-6 border-2 border-med-blue border-t-transparent rounded-full animate-spin" />
-              </div>
-            ) : courseProgress.length === 0 ? (
+            {courseProgress.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-32 gap-2 text-text-3">
                 <BookOpen className="w-8 h-8 opacity-30" />
                 <p className="text-sm">Kurs yo'q</p>
@@ -255,14 +227,14 @@ export default function Analytics() {
                 <div key={i} className="space-y-1.5">
                   <div className="flex items-center justify-between text-sm">
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold text-text-1 truncate text-xs">{c.name}</p>
+                      <p className="font-bold text-text-1 truncate text-xs">{c.title}</p>
                       <p className={cn("text-[10px] font-bold", SUBJECT_COLORS[c.subject] ?? 'text-text-3')}>
                         {c.subject}
                       </p>
                     </div>
-                    <span className="font-bold text-text-1 ml-2 shrink-0">{c.score}%</span>
+                    <span className="font-bold text-text-1 ml-2 shrink-0">{c.pct}%</span>
                   </div>
-                  <Progress value={c.score} className="h-1.5 bg-bg-secondary" />
+                  <Progress value={c.pct} className="h-1.5 bg-bg-secondary" />
                   <p className="text-[10px] text-text-3">{c.completed}/{c.total} topshiriq</p>
                 </div>
               ))
@@ -338,43 +310,39 @@ export default function Analytics() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {!recentActivity ? (
-              <div className="flex items-center justify-center h-32">
-                <div className="w-6 h-6 border-2 border-med-blue border-t-transparent rounded-full animate-spin" />
-              </div>
-            ) : recentActivity.length === 0 ? (
+            {recentActivity.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-32 gap-2 text-text-3">
                 <TrendingUp className="w-8 h-8 opacity-30" />
                 <p className="text-sm">Hali faollik yo'q</p>
               </div>
             ) : (
               <div className="space-y-3">
-                {recentActivity.map(({ progress: p, assignment: a }, i) => (
+                {recentActivity.map((r, i) => (
                   <div key={i} className="flex items-center gap-3 p-3 rounded-xl bg-bg-secondary/40 border border-border-custom">
                     <span className="text-lg shrink-0">
-                      {a ? (TYPE_LABELS[a.type]?.split(' ')[0] ?? '📚') : '📚'}
+                      {TYPE_LABELS[r.type]?.split(' ')[0] ?? '📚'}
                     </span>
                     <div className="flex-1 min-w-0">
                       <p className="text-xs font-bold text-text-1 truncate">
-                        {a ? a.title : 'Topshiriq'}
+                        {r.title}
                       </p>
                       <p className="text-[10px] text-text-3 mt-0.5 flex items-center gap-2">
-                        {a && (
-                          <span className={cn("font-bold", SUBJECT_COLORS[a.type] ?? 'text-text-3')}>
-                            {a.type}
+                        {r.type && (
+                          <span className={cn("font-bold", SUBJECT_COLORS[r.type] ?? 'text-text-3')}>
+                            {r.type}
                           </span>
                         )}
-                        <span>{timeAgo(p.completed_at)}</span>
+                        <span>{timeAgo(r.completedAt)}</span>
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
-                      {p.quiz_score !== undefined && p.quiz_score !== null ? (
+                      {r.quizScore !== undefined && r.quizScore !== null ? (
                         <Badge className={cn(
                           "text-[10px] font-bold",
-                          p.quiz_score >= 70 ? "bg-med-green/10 text-med-green border-med-green/20"
+                          r.quizScore >= 70 ? "bg-med-green/10 text-med-green border-med-green/20"
                             : "bg-med-red/10 text-med-red border-med-red/20"
                         )}>
-                          {p.quiz_score}%
+                          {r.quizScore}%
                         </Badge>
                       ) : (
                         <CheckCircle2 className="w-4 h-4 text-med-green" />

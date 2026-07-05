@@ -7,8 +7,11 @@ rate limiting, response caching, retries, robust structured-output parsing.
 ## Run
 
 ```bash
-# 1. configure keys
-cp .env.example .env   # fill OPENROUTER_API_KEY and/or GEMINI_API_KEY
+# 1. configure keys (all optional except at least one AI provider)
+cp .env.example .env
+# fill OPENROUTER_API_KEY and/or GEMINI_API_KEY — plus, for more free
+# capacity, GROQ_API_KEY (console.groq.com/keys) and/or
+# CEREBRAS_API_KEY (cloud.cerebras.ai). No provider is required to run.
 
 # 2a. backend only
 npm run server         # http://localhost:8787/api/health
@@ -22,18 +25,25 @@ npm run dev:all        # api on :8787, web on :3001 (Vite proxies /api → :8787
 ```
 browser ──/api/*──▶ Express gateway ──▶ provider chain (free → ~free paid)
                        │                  ├─ google-direct/*  → Gemini (free tier)
+                       │                  ├─ groq/*           → Groq (free, lowest latency)
+                       │                  ├─ cerebras/*       → Cerebras (free, highest daily volume)
                        │                  └─ everything else  → OpenRouter
                        ├─ rate limit (per IP/user)
                        ├─ LRU+TTL cache (deterministic gens)
                        └─ JSON extract + 1 self-repair pass
 ```
 
+Each provider is independently free-tier rate-limited, so stacking them
+multiplies total free capacity — the chain only uses providers whose API key
+is actually set (`hasGroq()`/`hasCerebras()`/`hasGemini()` guards), so the app
+runs fine with just one provider configured.
+
 - `ai/models.ts` — tier → ordered fallback chain (override via `MODELS_*` env)
 - `ai/gateway.ts` — routing, retries, caching, structured output
-- `ai/providers/` — OpenRouter + Google direct
+- `ai/providers/` — OpenRouter, Google direct, Groq, Cerebras
 - `generation/generators.ts` — all prompts (moved off the client)
 - `routes/generate.ts` — `/api/generate/*` endpoints (+ `/raw` passthrough)
-- `routes/tts.ts` — `/api/tts` (ElevenLabs → Gemini TTS fallback)
+- `routes/tts.ts` — `/api/tts` (Edge TTS free O'zbek voices → ElevenLabs → Gemini TTS)
 - `middleware/rateLimit.ts`, `lib/{cache,json,logger}.ts`
 
 ## Endpoints

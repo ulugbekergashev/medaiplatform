@@ -7,9 +7,11 @@ import { motion } from 'motion/react';
 
 interface DailyQueueProps {
   onNavigate: (page: Page) => void;
+  /** Called when the main CTA is pressed. Defaults to onNavigate('learn') if omitted. */
+  onStart?: () => void;
 }
 
-export default function DailyQueue({ onNavigate }: DailyQueueProps) {
+export default function DailyQueue({ onNavigate, onStart }: DailyQueueProps) {
   const [counts, setCounts] = useState<{ due: number; new: number }>({ due: 0, new: 0 });
   const [weak, setWeak] = useState<MasteryRow[]>([]);
   const [reviewsToday, setReviewsToday] = useState(0);
@@ -98,9 +100,9 @@ export default function DailyQueue({ onNavigate }: DailyQueueProps) {
         )}
 
         <button
-          onClick={() => onNavigate('learn')}
+          onClick={() => (onStart ? onStart() : onNavigate('learn'))}
           disabled={total === 0}
-          className="w-full bg-med-blue hover:bg-blue-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl shadow-lg shadow-med-blue/20 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
+          className="w-full bg-med-teal hover:bg-teal-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl shadow-lg shadow-med-teal/20 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
         >
           {total > 0 ? `Boshlash · ${total} ta karta` : 'Bugungi navbat tayyor emas'}
           {total > 0 && <ChevronRight className="w-4 h-4" />}

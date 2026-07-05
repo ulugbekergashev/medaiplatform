@@ -198,7 +198,7 @@ export default function AudioPlayer({ title, script = [], onLineChange }: AudioP
               </Button>
               <Button onClick={togglePlay} className={cn(
                 'w-12 h-12 rounded-xl text-white shadow-xl flex items-center justify-center transition-all active:scale-95',
-                isPlaying ? 'bg-med-red hover:bg-red-600' : 'bg-med-blue hover:bg-blue-600',
+                isPlaying ? 'bg-med-red hover:bg-red-600' : 'bg-med-teal hover:bg-teal-600',
               )}>
                 {isPlaying ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-6 h-6 ml-0.5 fill-current" />}
               </Button>

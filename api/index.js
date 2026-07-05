@@ -18,6 +18,8 @@ var env = {
   // AI providers
   OPENROUTER_API_KEY: str("OPENROUTER_API_KEY"),
   GEMINI_API_KEY: str("GEMINI_API_KEY") || str("VITE_GEMINI_API_KEY") || str("VITE_GOOGLE_API_KEY"),
+  GROQ_API_KEY: str("GROQ_API_KEY"),
+  CEREBRAS_API_KEY: str("CEREBRAS_API_KEY"),
   ELEVENLABS_API_KEY: str("ELEVENLABS_API_KEY") || str("VITE_ELEVENLABS_API_KEY"),
   // Model overrides (optional) — comma-separated chains override defaults in ai/models.ts
   MODELS_FAST: str("MODELS_FAST"),
@@ -51,6 +53,8 @@ function assertAIConfigured() {
 }
 var hasOpenRouter = () => Boolean(env.OPENROUTER_API_KEY);
 var hasGemini = () => Boolean(env.GEMINI_API_KEY);
+var hasGroq = () => Boolean(env.GROQ_API_KEY);
+var hasCerebras = () => Boolean(env.CEREBRAS_API_KEY);
 
 // server/routes/generate.ts
 import { Router } from "express";
@@ -88,19 +92,33 @@ var GEMINI_PRIORITY = {
   reason: ["google-direct/gemini-2.5-flash"],
   judge: ["google-direct/gemini-2.5-flash"]
 };
+var GROQ_PRIORITY = {
+  fast: ["groq/llama-3.3-70b-versatile"],
+  reason: ["groq/openai/gpt-oss-120b"],
+  judge: []
+};
+var CEREBRAS_PRIORITY = {
+  fast: [],
+  reason: ["cerebras/gpt-oss-120b"],
+  judge: ["cerebras/gpt-oss-120b"]
+};
 function parseChain(raw) {
   return raw.split(",").map((s) => s.trim()).filter(Boolean);
 }
 function chainFor(tier) {
   const override = tier === "fast" ? env.MODELS_FAST : tier === "reason" ? env.MODELS_REASON : env.MODELS_JUDGE;
   if (override) return parseChain(override);
-  const base = [...DEFAULTS[tier]];
-  if (hasGemini()) return [...GEMINI_PRIORITY[tier], ...base];
-  return base;
+  let chain = [...DEFAULTS[tier]];
+  if (hasCerebras()) chain = [...CEREBRAS_PRIORITY[tier], ...chain];
+  if (hasGroq()) chain = [...GROQ_PRIORITY[tier], ...chain];
+  if (hasGemini()) chain = [...GEMINI_PRIORITY[tier], ...chain];
+  return chain;
 }
 function providerOf(modelId) {
-  if (modelId.startsWith("google-direct/")) {
-    return { provider: "google-direct", model: modelId.slice("google-direct/".length) };
+  for (const prefix of ["google-direct/", "groq/", "cerebras/"]) {
+    if (modelId.startsWith(prefix)) {
+      return { provider: prefix.slice(0, -1), model: modelId.slice(prefix.length) };
+    }
   }
   return { provider: "openrouter", model: modelId };
 }
@@ -214,6 +232,92 @@ async function callGoogle(call) {
       prompt_tokens: data.usageMetadata.promptTokenCount,
       completion_tokens: data.usageMetadata.candidatesTokenCount
     } : void 0
+  };
+}
+
+// server/ai/providers/groq.ts
+async function callGroq(call) {
+  if (!env.GROQ_API_KEY) throw new ProviderError("GROQ_API_KEY missing", 500);
+  const body = {
+    model: call.model,
+    messages: call.messages,
+    temperature: call.temperature
+  };
+  if (call.maxTokens) body.max_tokens = call.maxTokens;
+  if (call.json) body.response_format = { type: "json_object" };
+  let resp;
+  try {
+    resp = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.GROQ_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(body),
+      signal: call.signal
+    });
+  } catch (e) {
+    throw new ProviderError(`network: ${e?.message || e}`, 0);
+  }
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    let msg = `Groq ${resp.status}`;
+    try {
+      msg = JSON.parse(errText)?.error?.message || msg;
+    } catch {
+    }
+    throw new ProviderError(msg, resp.status);
+  }
+  const data = await resp.json();
+  const content = data?.choices?.[0]?.message?.content ?? "";
+  if (!content) throw new ProviderError("empty completion", 502);
+  return {
+    content,
+    model: data?.model || call.model,
+    usage: data?.usage
+  };
+}
+
+// server/ai/providers/cerebras.ts
+async function callCerebras(call) {
+  if (!env.CEREBRAS_API_KEY) throw new ProviderError("CEREBRAS_API_KEY missing", 500);
+  const body = {
+    model: call.model,
+    messages: call.messages,
+    temperature: call.temperature
+  };
+  if (call.maxTokens) body.max_tokens = call.maxTokens;
+  if (call.json) body.response_format = { type: "json_object" };
+  let resp;
+  try {
+    resp = await fetch("https://api.cerebras.ai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.CEREBRAS_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(body),
+      signal: call.signal
+    });
+  } catch (e) {
+    throw new ProviderError(`network: ${e?.message || e}`, 0);
+  }
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    let msg = `Cerebras ${resp.status}`;
+    try {
+      msg = JSON.parse(errText)?.error?.message || msg;
+    } catch {
+    }
+    throw new ProviderError(msg, resp.status);
+  }
+  const data = await resp.json();
+  const content = data?.choices?.[0]?.message?.content ?? "";
+  if (!content) throw new ProviderError("empty completion", 502);
+  return {
+    content,
+    model: data?.model || call.model,
+    usage: data?.usage
   };
 }
 
@@ -357,7 +461,16 @@ var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function callModel(modelId, opts) {
   const { provider, model } = providerOf(modelId);
   const call = { ...opts, model };
-  return provider === "google-direct" ? callGoogle(call) : callOpenRouter(call);
+  switch (provider) {
+    case "google-direct":
+      return callGoogle(call);
+    case "groq":
+      return callGroq(call);
+    case "cerebras":
+      return callCerebras(call);
+    default:
+      return callOpenRouter(call);
+  }
 }
 async function generateText(opts) {
   const tier = opts.tier ?? "fast";
@@ -1129,6 +1242,7 @@ generateRouter.post("/raw", chat, h(async (req) => {
 import { Router as Router2 } from "express";
 
 // server/audio/tts.ts
+import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 var EL_VOICE = {
   MENTOR: "pNInz6obpgDQGcFmaJgB",
   SARDOR: "pNInz6obpgDQGcFmaJgB",
@@ -1142,20 +1256,48 @@ var GEMINI_VOICE = {
   AZIZ: "Puck",
   DEFAULT: "Charon"
 };
+var EDGE_VOICE = {
+  SARDOR: "uz-UZ-SardorNeural",
+  AZIZ: "uz-UZ-SardorNeural",
+  MENTOR: "uz-UZ-SardorNeural",
+  MADINA: "uz-UZ-MadinaNeural",
+  EKSPERT: "uz-UZ-MadinaNeural",
+  DEFAULT: "uz-UZ-SardorNeural"
+};
 var pick = (map, speaker) => map[(speaker ?? "").toUpperCase()] ?? map.DEFAULT;
 function ttsAvailable() {
-  return { elevenlabs: Boolean(env.ELEVENLABS_API_KEY), gemini: Boolean(env.GEMINI_API_KEY) };
+  return { edge: true, elevenlabs: Boolean(env.ELEVENLABS_API_KEY), gemini: Boolean(env.GEMINI_API_KEY) };
 }
 async function synthesize(text, speaker) {
-  if (env.ELEVENLABS_API_KEY) {
-    try {
-      return await elevenLabs(text, speaker);
-    } catch (e) {
-      if (!env.GEMINI_API_KEY) throw e;
+  try {
+    return await edgeTts(text, speaker);
+  } catch (e) {
+    if (env.ELEVENLABS_API_KEY) {
+      try {
+        return await elevenLabs(text, speaker);
+      } catch (e2) {
+        if (!env.GEMINI_API_KEY) throw e2;
+      }
     }
+    if (env.GEMINI_API_KEY) return geminiTts(text, speaker);
+    throw e;
   }
-  if (env.GEMINI_API_KEY) return geminiTts(text, speaker);
-  throw new Error("No TTS provider configured (set ELEVENLABS_API_KEY or GEMINI_API_KEY)");
+}
+async function edgeTts(text, speaker) {
+  const tts = new MsEdgeTTS();
+  try {
+    await tts.setMetadata(pick(EDGE_VOICE, speaker), OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(text);
+    const chunks = [];
+    for await (const chunk of audioStream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const bytes = Buffer.concat(chunks);
+    if (bytes.length === 0) throw new Error("Edge TTS: audio data topilmadi");
+    return { bytes, contentType: "audio/mpeg" };
+  } finally {
+    tts.close();
+  }
 }
 async function elevenLabs(text, speaker) {
   const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${pick(EL_VOICE, speaker)}`, {
@@ -1444,7 +1586,7 @@ app.use((req, res, next) => {
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
-    providers: { openrouter: hasOpenRouter(), gemini: hasGemini() },
+    providers: { openrouter: hasOpenRouter(), gemini: hasGemini(), groq: hasGroq(), cerebras: hasCerebras() },
     models: { fast: chainFor("fast"), reason: chainFor("reason"), judge: chainFor("judge") },
     cache: cacheStats(),
     env: env.NODE_ENV

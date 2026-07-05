@@ -3,16 +3,19 @@ import {
   ChevronLeft, CheckCircle2,
   BookOpen, FileText,
   Microscope, Send, Bot, User, Loader2, Sparkles,
-  ExternalLink, RefreshCw,
+  ExternalLink, RefreshCw, X, MessageCircle, ArrowRight,
 } from 'lucide-react';
 import { Card } from './ui/card';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { ScrollArea } from './ui/scroll-area';
 import { motion, AnimatePresence } from 'motion/react';
+import { toast } from 'sonner';
 import { cn } from '../lib/utils';
 import { db } from '../lib/db';
 import { awardXP } from '../lib/db';
+import { getOrCreateDeckCards } from '../lib/srs';
+import { deadlineInfo } from '../lib/deadline';
 import { Flashcard, AudioPodcast, Quiz, ClinicalCase } from '../types';
 import FlashcardStudy from './FlashcardStudy';
 import QuizModule from './QuizModule';
@@ -72,6 +75,19 @@ const ASSIGNMENT_LABELS: Record<AssignmentType | string, string> = {
   patient:      'Virtual Bemor',
   presentation: 'Taqdimot',
   clinical:     'Klinik Keis',
+};
+
+// AI-tutorga faol tab konteksti haqida ma'lumot berish uchun
+const TAB_CONTEXT: Record<string, string> = {
+  material: "dars materialini o'qimoqda",
+  flashcards: 'flashcards mashq qilmoqda',
+  quiz: 'test yechmoqda',
+  podcast: 'podcast tinglamoqda',
+  presentation: "taqdimotni ko'rmoqda",
+  clinical: 'klinik keis yechmoqda',
+  pubmed: "PubMed maqolalarini ko'rmoqda",
+  mindmap: 'bilimlar xaritasini o\'rganmoqda',
+  patient: 'virtual bemor bilan ishlamoqda',
 };
 
 // ─── PubMed search ────────────────────────────────────────────────────────────
@@ -142,6 +158,9 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
   const [messages, setMessages]   = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatOpen, setChatOpen] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches
+  );
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const chatInputRef  = useRef<HTMLTextAreaElement>(null);
 
@@ -152,6 +171,7 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
   const [allMaterials, setAllMaterials] = useState<SupaMaterial[]>([]);
   const [progressMap, setProgressMap]   = useState<Map<string, string>>(new Map());
   const [loading, setLoading]           = useState(true);
+  const [flashcardIds, setFlashcardIds] = useState<number[] | undefined>(undefined);
 
   // ── Load lesson + course ──────────────────────────────────────────────────
   useEffect(() => {
@@ -178,6 +198,15 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
     }).catch(() => setLoading(false));
   }, [lessonId]);
 
+  // ── Materialize course flashcards into Dexie so FSRS scheduling works ─────
+  useEffect(() => {
+    const a = assignments.find(x => x.id === activeAssignmentId);
+    if (!a || a.type !== 'flashcards' || !course) { setFlashcardIds(undefined); return; }
+    getOrCreateDeckCards(a.id, course.subject, lesson?.title || a.title, a.content_json as Flashcard[])
+      .then(setFlashcardIds)
+      .catch(() => setFlashcardIds(undefined));
+  }, [activeAssignmentId, assignments, course, lesson]);
+
   // ── Load progress ─────────────────────────────────────────────────────────
   useEffect(() => {
     if (!user?.id || !supabase) return;
@@ -191,6 +220,18 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
         setProgressMap(map);
       });
   }, [user?.id, lessonId]);
+
+  // ── Dars yakunlanganda bir martalik bonus (localStorage guard — XP qurilma-lokal) ──
+  useEffect(() => {
+    if (assignments.length === 0) return;
+    const allDone = assignments.every(a => progressMap.get(a.id) === 'completed');
+    if (!allDone) return;
+    const key = `lesson-bonus-${lessonId}`;
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, '1');
+    awardXP(50);
+    toast.success('Dars yakunlandi! +50 XP');
+  }, [assignments, progressMap, lessonId]);
 
   // ── Welcome message ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -281,10 +322,13 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       }
       const userMsg = contextBlock ? `${contextBlock}Savol: ${question}` : question;
 
+      const activeA = assignments.find(a => a.id === activeAssignmentId);
+      const systemPrompt = `${SYSTEM_PROMPT}\nKontekst: talaba hozir "${lesson?.topic ?? ''}" darsida ${TAB_CONTEXT[activeTab] ?? ''}${activeA ? ` ("${activeA.title}")` : ''}.`;
+
       const response = await callAI<string>({
         tier: 'fast',
         messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'system', content: systemPrompt },
           ...messages.slice(-6).map(m => ({ role: m.role as 'user' | 'assistant', content: m.text })),
           { role: 'user', content: userMsg },
         ],
@@ -498,6 +542,8 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
       return (
         <motion.div key="fc" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           <FlashcardStudy cards={data as Flashcard[]}
+            cardIds={flashcardIds}
+            concept={lesson?.title}
             onBack={() => setActiveTab('material')}
             onComplete={handleFlashcardComplete} />
         </motion.div>
@@ -611,6 +657,20 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
     }
   }
 
+  // ── Keyingi qadam: joriy tab tugagach navbatdagi topshiriqni taklif qilish ──
+  const activeAssignment = assignments.find(a => a.id === activeAssignmentId) ?? null;
+  const orderedAssignments = tabs
+    .filter(t => t.id !== 'material' && t.id !== 'pubmed')
+    .map(t => assignmentsByType.get(t.id))
+    .filter((a): a is SupaAssignment => Boolean(a));
+  const activeIdx = activeAssignment ? orderedAssignments.findIndex(a => a.id === activeAssignment.id) : -1;
+  const nextIncomplete =
+    orderedAssignments.find((a, i) => i > activeIdx && progressMap.get(a.id) !== 'completed') ??
+    orderedAssignments.find(a => progressMap.get(a.id) !== 'completed' && a.id !== activeAssignment?.id);
+  const allAssignmentsDone = orderedAssignments.length > 0 &&
+    orderedAssignments.every(a => progressMap.get(a.id) === 'completed');
+  const activeIsCompleted = activeAssignment ? progressMap.get(activeAssignment.id) === 'completed' : false;
+
   return (
     <div className="flex flex-col h-[calc(100vh-80px)] overflow-hidden">
       {/* Top breadcrumb bar */}
@@ -623,6 +683,14 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
         <span className="text-xs text-text-3 font-medium">{course?.title}</span>
         <span className="text-text-3/40 text-xs">·</span>
         <span className="text-xs text-text-1 font-bold">{lesson.title}</span>
+        {lesson.due_at && lessonPct < 100 && (
+          <Badge className={cn('text-[9px] py-0',
+            deadlineInfo(lesson.due_at).urgent
+              ? 'bg-med-red/10 text-med-red border-med-red/20'
+              : 'bg-med-yellow/10 text-med-yellow border-med-yellow/20')}>
+            {deadlineInfo(lesson.due_at).label}
+          </Badge>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <div className="h-1 w-24 bg-bg-secondary rounded-full overflow-hidden">
             <div className={cn("h-full rounded-full transition-all duration-500",
@@ -659,8 +727,28 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
         })}
       </div>
 
+      {/* Keyingi qadam banner */}
+      {activeAssignment && activeIsCompleted && (
+        nextIncomplete ? (
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5 mt-3 rounded-xl bg-med-green/5 border border-med-green/20 shrink-0">
+            <span className="text-xs font-bold text-med-green flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Bajarildi!
+            </span>
+            <Button size="sm" onClick={() => handleSelectAssignment(nextIncomplete)}
+              className="h-7 text-xs bg-med-green hover:bg-green-600 gap-1.5">
+              Keyingi qadam: {ASSIGNMENT_ICONS[nextIncomplete.type]} {ASSIGNMENT_LABELS[nextIncomplete.type]}
+              <ArrowRight className="w-3 h-3" />
+            </Button>
+          </div>
+        ) : allAssignmentsDone ? (
+          <div className="px-4 py-2.5 mt-3 rounded-xl bg-med-green/10 border border-med-green/30 text-center shrink-0">
+            <span className="text-sm font-bold text-med-green">🎉 Dars yakunlandi! +50 XP</span>
+          </div>
+        ) : null
+      )}
+
       {/* layout: content + chat */}
-      <div className="flex flex-1 gap-4 min-h-0">
+      <div className="flex flex-1 gap-4 min-h-0 relative">
         {/* CENTER: Content */}
         <main className="flex-1 min-w-0 flex flex-col min-h-0">
           <Card className="flex-1 bg-bg-card border-border-custom flex flex-col min-h-0 overflow-hidden relative">
@@ -679,94 +767,111 @@ export default function LessonView({ lessonId, courseId, onBack }: LessonViewPro
           </Card>
         </main>
 
-        {/* RIGHT: AI Chat — only on PubMed tab */}
-        {activeTab === 'pubmed' && (
-          <aside className="w-80 flex flex-col shrink-0">
-            <Card className="bg-bg-card border-border-custom h-full flex flex-col overflow-hidden">
-              <div className="px-4 py-3 border-b border-border-custom bg-med-purple/5 shrink-0">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 bg-med-purple/15 rounded-full flex items-center justify-center">
-                    <Sparkles className="w-3.5 h-3.5 text-med-purple" />
+        {/* RIGHT: AI-tutor — endi har bir tabda mavjud */}
+        {chatOpen && (
+          <>
+            <div className="fixed inset-0 bg-black/50 z-40 lg:hidden" onClick={() => setChatOpen(false)} />
+            <aside className="fixed inset-y-0 right-0 z-50 w-full max-w-sm p-3 flex flex-col
+              lg:static lg:z-auto lg:w-80 lg:max-w-none lg:p-0 lg:shrink-0">
+              <Card className="bg-bg-card border-border-custom h-full flex flex-col overflow-hidden">
+                <div className="px-4 py-3 border-b border-border-custom bg-med-purple/5 shrink-0 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-7 h-7 bg-med-purple/15 rounded-full flex items-center justify-center shrink-0">
+                      <Sparkles className="w-3.5 h-3.5 text-med-purple" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-text-1">AI-tutor</p>
+                      <p className="text-[10px] text-text-3 truncate max-w-[170px]">{lesson.topic}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm font-bold text-text-1">AI Chat</p>
-                    <p className="text-[10px] text-text-3 truncate max-w-[170px]">{lesson.topic}</p>
+                  <button onClick={() => setChatOpen(false)}
+                    className="text-text-3 hover:text-text-1 transition-colors shrink-0" title="Yopish">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {messages.filter(m => m.role === 'user').length === 0 && (
+                  <div className="px-3 pt-3 pb-2 space-y-1.5 shrink-0 border-b border-border-custom">
+                    <p className="text-[10px] font-bold text-text-3 uppercase tracking-widest px-1">Tavsiya etilgan savollar</p>
+                    {suggestedQs.map((q, i) => (
+                      <button key={i} onClick={() => handleChatSend(q)}
+                        className="w-full text-left text-[11px] text-text-2 hover:text-text-1 px-3 py-2 bg-bg-secondary/30 hover:bg-med-purple/10 border border-transparent hover:border-med-purple/20 rounded-xl transition-all leading-snug">
+                        {q}
+                      </button>
+                    ))}
                   </div>
-                </div>
-              </div>
+                )}
 
-              {messages.filter(m => m.role === 'user').length === 0 && (
-                <div className="px-3 pt-3 pb-2 space-y-1.5 shrink-0 border-b border-border-custom">
-                  <p className="text-[10px] font-bold text-text-3 uppercase tracking-widest px-1">Tavsiya etilgan savollar</p>
-                  {suggestedQs.map((q, i) => (
-                    <button key={i} onClick={() => handleChatSend(q)}
-                      className="w-full text-left text-[11px] text-text-2 hover:text-text-1 px-3 py-2 bg-bg-secondary/30 hover:bg-med-purple/10 border border-transparent hover:border-med-purple/20 rounded-xl transition-all leading-snug">
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <ScrollArea className="flex-1">
-                <div className="p-3 space-y-3">
-                  {messages.map((msg, i) => (
-                    <div key={i} className={cn('flex gap-2', msg.role === 'user' ? 'flex-row-reverse' : 'flex-row')}>
-                      <div className={cn('w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5',
-                        msg.role === 'user' ? 'bg-med-blue/10' : 'bg-med-purple/10')}>
-                        {msg.role === 'user'
-                          ? <User className="w-3 h-3 text-med-blue" />
-                          : <Bot className="w-3 h-3 text-med-purple" />}
-                      </div>
-                      <div className={cn('max-w-[85%] space-y-1', msg.role === 'user' ? 'items-end' : 'items-start')}>
-                        <div className={cn('px-3 py-2 rounded-2xl text-[12px] leading-relaxed',
-                          msg.role === 'user'
-                            ? 'bg-med-blue text-white rounded-tr-sm'
-                            : 'bg-bg-secondary text-text-1 rounded-tl-sm')}>
-                          {msg.text}
+                <ScrollArea className="flex-1">
+                  <div className="p-3 space-y-3">
+                    {messages.map((msg, i) => (
+                      <div key={i} className={cn('flex gap-2', msg.role === 'user' ? 'flex-row-reverse' : 'flex-row')}>
+                        <div className={cn('w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5',
+                          msg.role === 'user' ? 'bg-med-blue/10' : 'bg-med-purple/10')}>
+                          {msg.role === 'user'
+                            ? <User className="w-3 h-3 text-med-blue" />
+                            : <Bot className="w-3 h-3 text-med-purple" />}
                         </div>
-                        {msg.citations && msg.citations.length > 0 && (
-                          <div className="space-y-1">
-                            {msg.citations.slice(0, 2).map((c, ci) => (
-                              <div key={ci} className="px-2 py-1.5 bg-med-purple/5 border border-med-purple/10 rounded-lg">
-                                <p className="text-[10px] font-bold text-med-purple truncate">{c.source_title}</p>
-                                <p className="text-[10px] text-text-3 line-clamp-2 mt-0.5">{c.quote}</p>
-                              </div>
-                            ))}
+                        <div className={cn('max-w-[85%] space-y-1', msg.role === 'user' ? 'items-end' : 'items-start')}>
+                          <div className={cn('px-3 py-2 rounded-2xl text-[12px] leading-relaxed',
+                            msg.role === 'user'
+                              ? 'bg-med-blue text-white rounded-tr-sm'
+                              : 'bg-bg-secondary text-text-1 rounded-tl-sm')}>
+                            {msg.text}
                           </div>
-                        )}
+                          {msg.citations && msg.citations.length > 0 && (
+                            <div className="space-y-1">
+                              {msg.citations.slice(0, 2).map((c, ci) => (
+                                <div key={ci} className="px-2 py-1.5 bg-med-purple/5 border border-med-purple/10 rounded-lg">
+                                  <p className="text-[10px] font-bold text-med-purple truncate">{c.source_title}</p>
+                                  <p className="text-[10px] text-text-3 line-clamp-2 mt-0.5">{c.quote}</p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                  {chatLoading && (
-                    <div className="flex gap-2">
-                      <div className="w-6 h-6 rounded-full bg-med-purple/10 flex items-center justify-center shrink-0">
-                        <Bot className="w-3 h-3 text-med-purple" />
+                    ))}
+                    {chatLoading && (
+                      <div className="flex gap-2">
+                        <div className="w-6 h-6 rounded-full bg-med-purple/10 flex items-center justify-center shrink-0">
+                          <Bot className="w-3 h-3 text-med-purple" />
+                        </div>
+                        <div className="px-3 py-2 bg-bg-secondary rounded-2xl rounded-tl-sm">
+                          <Loader2 className="w-3.5 h-3.5 text-text-3 animate-spin" />
+                        </div>
                       </div>
-                      <div className="px-3 py-2 bg-bg-secondary rounded-2xl rounded-tl-sm">
-                        <Loader2 className="w-3.5 h-3.5 text-text-3 animate-spin" />
-                      </div>
-                    </div>
-                  )}
-                  <div ref={chatBottomRef} />
-                </div>
-              </ScrollArea>
+                    )}
+                    <div ref={chatBottomRef} />
+                  </div>
+                </ScrollArea>
 
-              <div className="p-3 border-t border-border-custom shrink-0">
-                <div className="flex items-end gap-2">
-                  <textarea ref={chatInputRef} value={chatInput}
-                    onChange={e => setChatInput(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleChatSend(); } }}
-                    placeholder="Savol yozing..."
-                    className="flex-1 bg-bg-secondary border border-border-custom rounded-xl px-3 py-2 text-[12px] resize-none focus:outline-none focus:border-med-purple/50 transition-colors text-text-1 placeholder:text-text-3 min-h-[38px] max-h-[100px]"
-                    rows={1} />
-                  <Button onClick={() => handleChatSend()} disabled={chatLoading || !chatInput.trim()}
-                    size="sm" className="h-[38px] w-[38px] p-0 bg-med-purple hover:bg-purple-700 rounded-xl shrink-0">
-                    <Send className="w-3.5 h-3.5" />
-                  </Button>
+                <div className="p-3 border-t border-border-custom shrink-0">
+                  <div className="flex items-end gap-2">
+                    <textarea ref={chatInputRef} value={chatInput}
+                      onChange={e => setChatInput(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleChatSend(); } }}
+                      placeholder="Savol yozing..."
+                      className="flex-1 bg-bg-secondary border border-border-custom rounded-xl px-3 py-2 text-[12px] resize-none focus:outline-none focus:border-med-purple/50 transition-colors text-text-1 placeholder:text-text-3 min-h-[38px] max-h-[100px]"
+                      rows={1} />
+                    <Button onClick={() => handleChatSend()} disabled={chatLoading || !chatInput.trim()}
+                      size="sm" className="h-[38px] w-[38px] p-0 bg-med-purple hover:bg-purple-700 rounded-xl shrink-0">
+                      <Send className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            </Card>
-          </aside>
+              </Card>
+            </aside>
+          </>
+        )}
+
+        {/* Yopiq bo'lsa — suzuvchi ochish tugmasi */}
+        {!chatOpen && (
+          <button onClick={() => setChatOpen(true)}
+            title="AI-tutor'ni ochish"
+            className="fixed bottom-6 right-6 z-40 w-12 h-12 rounded-full bg-med-purple hover:bg-purple-700 shadow-lg shadow-med-purple/30 flex items-center justify-center text-white transition-transform hover:scale-105">
+            <MessageCircle className="w-5 h-5" />
+          </button>
         )}
       </div>
     </div>

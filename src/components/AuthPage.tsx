@@ -205,7 +205,7 @@ export default function AuthPage() {
             <Button
               type="submit"
               disabled={loading}
-              className="w-full h-12 bg-med-blue hover:bg-blue-600 rounded-xl font-bold text-base mt-2"
+              className="w-full h-12 bg-med-teal hover:bg-teal-600 rounded-xl font-bold text-base mt-2"
             >
               {loading ? (
                 <><Loader2 className="w-4 h-4 animate-spin mr-2" />Yuklanmoqda...</>

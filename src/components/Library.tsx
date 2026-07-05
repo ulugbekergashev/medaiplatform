@@ -206,7 +206,7 @@ export default function Library() {
           </Badge>
           <Button
             onClick={() => setShowUpload(v => !v)}
-            className="bg-med-blue hover:bg-blue-600 rounded-xl px-5 h-10 font-bold flex items-center gap-2"
+            className="bg-med-teal hover:bg-teal-600 rounded-xl px-5 h-10 font-bold flex items-center gap-2"
           >
             <Plus className="w-4 h-4" />
             Material qo'shish
@@ -291,7 +291,7 @@ export default function Library() {
                     <Button
                       onClick={handleIngestFile}
                       disabled={!selectedFile || isIngesting}
-                      className="w-full bg-med-blue hover:bg-blue-600 rounded-xl font-bold flex items-center justify-center gap-2"
+                      className="w-full bg-med-teal hover:bg-teal-600 rounded-xl font-bold flex items-center justify-center gap-2"
                     >
                       {isIngesting ? <><Loader2 className="w-4 h-4 animate-spin" />Yuklanmoqda...</> : <><Sparkles className="w-4 h-4" />Yuklash va RAG'ga qo'shish</>}
                     </Button>
@@ -314,7 +314,7 @@ export default function Library() {
                     <Button
                       onClick={handleIngestURL}
                       disabled={!urlInput.trim() || isIngesting}
-                      className="w-full bg-med-blue hover:bg-blue-600 rounded-xl font-bold flex items-center justify-center gap-2"
+                      className="w-full bg-med-teal hover:bg-teal-600 rounded-xl font-bold flex items-center justify-center gap-2"
                     >
                       {isIngesting ? <><Loader2 className="w-4 h-4 animate-spin" />Yuklanmoqda...</> : <><Sparkles className="w-4 h-4" />URL yukla</>}
                     </Button>
@@ -339,7 +339,7 @@ export default function Library() {
                     <Button
                       onClick={handleIngestText}
                       disabled={!textInput.trim() || !textTitle.trim() || isIngesting}
-                      className="w-full bg-med-blue hover:bg-blue-600 rounded-xl font-bold flex items-center justify-center gap-2"
+                      className="w-full bg-med-teal hover:bg-teal-600 rounded-xl font-bold flex items-center justify-center gap-2"
                     >
                       {isIngesting ? <><Loader2 className="w-4 h-4 animate-spin" />Yuklanmoqda...</> : <><Sparkles className="w-4 h-4" />Matn yukla</>}
                     </Button>
@@ -548,7 +548,7 @@ export default function Library() {
               </div>
               <Button
                 onClick={() => setShowUpload(true)}
-                className="bg-med-blue hover:bg-blue-600 rounded-xl px-6 font-bold"
+                className="bg-med-teal hover:bg-teal-600 rounded-xl px-6 font-bold"
               >
                 <Plus className="w-4 h-4 mr-2" />
                 Birinchi materialni qo'shing

@@ -18,6 +18,8 @@ import {
   type ProviderResult,
 } from './providers/openrouter';
 import { callGoogle } from './providers/google';
+import { callGroq } from './providers/groq';
+import { callCerebras } from './providers/cerebras';
 import { extractJson, JsonParseError } from '../lib/json';
 import { LruTtlCache, hashKey } from '../lib/cache';
 import { logger } from '../lib/logger';
@@ -52,7 +54,12 @@ async function callModel(modelId: string, opts: {
 }): Promise<ProviderResult> {
   const { provider, model } = providerOf(modelId);
   const call = { ...opts, model };
-  return provider === 'google-direct' ? callGoogle(call) : callOpenRouter(call);
+  switch (provider) {
+    case 'google-direct': return callGoogle(call);
+    case 'groq': return callGroq(call);
+    case 'cerebras': return callCerebras(call);
+    default: return callOpenRouter(call);
+  }
 }
 
 /** Raw text generation across the fallback chain. */

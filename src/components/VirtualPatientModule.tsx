@@ -311,7 +311,7 @@ export default function VirtualPatientModule({ onNavigate }: VirtualPatientModul
           {evaluation.weak_topic && (
             <button
               onClick={() => { onNavigate?.('learn'); toast.info(`"${evaluation.weak_topic}" mavzusi ochilmoqda`); }}
-              className="flex-1 py-3 bg-med-blue hover:bg-blue-600 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+              className="flex-1 py-3 bg-med-teal hover:bg-teal-600 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors"
             >
               <BookOpen className="w-4 h-4" />
               Zaif mavzuni o'rganish
@@ -453,7 +453,7 @@ export default function VirtualPatientModule({ onNavigate }: VirtualPatientModul
               <button
                 onClick={handleSendMessage}
                 disabled={isTyping || !message.trim()}
-                className="w-11 h-11 bg-med-blue hover:bg-blue-600 text-white rounded-xl flex items-center justify-center shrink-0 transition-all active:scale-90 disabled:opacity-40"
+                className="w-11 h-11 bg-med-teal hover:bg-teal-600 text-white rounded-xl flex items-center justify-center shrink-0 transition-all active:scale-90 disabled:opacity-40"
               >
                 <Send className="w-4 h-4" />
               </button>

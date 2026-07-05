@@ -3,7 +3,8 @@ import {
   FileText, Link2, Type, Upload, X, Plus, ChevronRight,
   Mic, Library, ListChecks, Layout, Trash2, ArrowUp, ArrowDown,
   Brain, Loader2, Sparkles, BookOpen, Play, Check,
-  GraduationCap, RefreshCw, ChevronDown, AlertTriangle, Monitor,
+  GraduationCap, RefreshCw, ChevronDown, AlertTriangle, Monitor, Copy,
+  CalendarDays,
 } from 'lucide-react';
 import { Card } from './ui/card';
 import { Button } from './ui/button';
@@ -30,11 +31,12 @@ import {
   SupaCourse, SupaLesson, SupaAssignment, SupaMaterial,
   getCourses, getLessons, getAssignments, getMaterials,
   createCourse, deleteCourse,
-  createLesson, deleteLesson, updateLessonOrder,
+  createLesson, deleteLesson, updateLessonOrder, updateLessonDueDate,
   createAssignment, deleteAssignmentsByType,
   ingestMaterialToSupabase,
 } from '../lib/supabase-data';
 import { extractFileText, extractURLText } from '../services/ingest';
+import { deadlineInfo, endOfDayISO } from '../lib/deadline';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type UploadTab = 'file' | 'url' | 'text';
@@ -117,6 +119,10 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
   // ── Upload modal ──────────────────────────────────────────────────────────
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadTab, setUploadTab]             = useState<UploadTab>('file');
+
+  // ── Deadline editor ───────────────────────────────────────────────────────
+  const [deadlineLessonId, setDeadlineLessonId] = useState<string | null>(null);
+  const [deadlineDraft, setDeadlineDraft]       = useState('');
   const [selectedFile, setSelectedFile]       = useState<File | null>(null);
   const [urlInput, setUrlInput]               = useState('');
   const [textInput, setTextInput]             = useState('');
@@ -312,6 +318,37 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
       updateLessonOrder(b.id, a.order_index),
     ]);
     refresh();
+  };
+
+  // ── Deadline handlers ─────────────────────────────────────────────────────
+  const openDeadlineEditor = (lesson: SupaLesson) => {
+    setDeadlineLessonId(lesson.id);
+    setDeadlineDraft(lesson.due_at ? lesson.due_at.slice(0, 10) : '');
+  };
+
+  const handleSaveDeadline = async () => {
+    if (!deadlineLessonId) return;
+    try {
+      if (!deadlineDraft) { toast.error('Sana tanlang'); return; }
+      await updateLessonDueDate(deadlineLessonId, endOfDayISO(deadlineDraft));
+      toast.success('Muddat saqlandi');
+      setDeadlineLessonId(null);
+      refresh();
+    } catch (err: any) {
+      toast.error(err?.message || 'Muddatni saqlashda xatolik');
+    }
+  };
+
+  const handleClearDeadline = async () => {
+    if (!deadlineLessonId) return;
+    try {
+      await updateLessonDueDate(deadlineLessonId, null);
+      toast.success('Muddat olib tashlandi');
+      setDeadlineLessonId(null);
+      refresh();
+    } catch (err: any) {
+      toast.error(err?.message || 'Xatolik');
+    }
   };
 
   // ── Select lesson ─────────────────────────────────────────────────────────
@@ -614,7 +651,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
               <Button variant="outline" onClick={() => setShowUploadModal(false)}
                 className="flex-1 rounded-xl border-border-custom">Bekor</Button>
               <Button onClick={handleUploadMaterial} disabled={isUploading}
-                className="flex-1 bg-med-blue hover:bg-blue-600 rounded-xl font-bold flex items-center justify-center gap-2">
+                className="flex-1 bg-med-teal hover:bg-teal-600 rounded-xl font-bold flex items-center justify-center gap-2">
                 {isUploading
                   ? <><Loader2 className="w-4 h-4 animate-spin" />Yuklanmoqda...</>
                   : <><Upload className="w-4 h-4" />Qo'shish</>}
@@ -707,7 +744,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                 </Select>
                 <div className="flex gap-1.5">
                   <Button size="sm" onClick={handleCreateCourse}
-                    className="flex-1 h-7 text-xs bg-med-blue hover:bg-blue-600">
+                    className="flex-1 h-7 text-xs bg-med-teal hover:bg-teal-600">
                     <Check className="w-3 h-3 mr-1" />Yaratish
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => setShowCourseForm(false)}
@@ -762,6 +799,19 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                           </div>
                         );
                       })()}
+                      {course.join_code && (
+                        <button
+                          onClick={e => {
+                            e.stopPropagation();
+                            navigator.clipboard.writeText(course.join_code);
+                            toast.success(`Kod nusxalandi: ${course.join_code}`);
+                          }}
+                          className="mt-1.5 flex items-center gap-1 text-[10px] font-bold text-med-teal hover:text-teal-300 transition-colors font-mono tracking-widest"
+                          title="Talabalar uchun qo'shilish kodi"
+                        >
+                          <Copy className="w-2.5 h-2.5" /> {course.join_code}
+                        </button>
+                      )}
                     </div>
                     <button
                       onClick={e => { e.stopPropagation(); setDeleteCourseId(course.id); }}
@@ -786,7 +836,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                 value={profUniv} onChange={e => setProfUniv(e.target.value)} />
               <div className="flex gap-1.5">
                 <Button size="sm" onClick={saveProfProfile}
-                  className="flex-1 h-7 text-xs bg-med-blue hover:bg-blue-600">
+                  className="flex-1 h-7 text-xs bg-med-teal hover:bg-teal-600">
                   <Check className="w-3 h-3 mr-1" />Saqlash
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => setShowProfForm(false)}
@@ -894,12 +944,18 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                                 isActive ? 'text-med-blue' : 'text-text-1')}>
                                 {lesson.title}
                               </p>
-                              <div className="flex items-center gap-1.5 mt-1">
+                              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                                 {info?.materials ? (
                                   <span className="text-[10px] text-text-3">{info.materials} material</span>
                                 ) : null}
                                 {info?.hasContent && (
                                   <span className="text-[10px] text-med-green font-bold">✓ Tayyor</span>
+                                )}
+                                {lesson.due_at && (
+                                  <span className={cn('text-[10px] font-bold',
+                                    deadlineInfo(lesson.due_at).urgent ? 'text-med-red' : 'text-med-yellow')}>
+                                    📅 {deadlineInfo(lesson.due_at).label}
+                                  </span>
                                 )}
                               </div>
                             </div>
@@ -917,11 +973,41 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                             className="w-5 h-5 flex items-center justify-center rounded text-text-3 hover:text-text-1 disabled:opacity-20">
                             <ArrowDown className="w-3 h-3" />
                           </button>
+                          <button onClick={() => openDeadlineEditor(lesson)}
+                            title="Muddat belgilash"
+                            className="w-5 h-5 flex items-center justify-center rounded text-text-3 hover:text-med-yellow">
+                            <CalendarDays className="w-3 h-3" />
+                          </button>
                           <button onClick={() => setDeleteLessonId(lesson.id)}
                             className="w-5 h-5 flex items-center justify-center rounded text-text-3 hover:text-med-red">
                             <Trash2 className="w-3 h-3" />
                           </button>
                         </div>
+
+                        {/* Inline deadline editor */}
+                        {deadlineLessonId === lesson.id && (
+                          <div className="px-3 pb-2.5 pt-1 space-y-1.5"
+                            onClick={e => e.stopPropagation()}>
+                            <input type="date" value={deadlineDraft}
+                              onChange={e => setDeadlineDraft(e.target.value)}
+                              min={new Date().toISOString().slice(0, 10)}
+                              className="w-full bg-bg-primary border border-border-custom rounded-lg h-8 text-xs px-2 text-text-1 focus:outline-none focus:border-med-blue" />
+                            <div className="flex gap-1.5">
+                              <Button size="sm" onClick={handleSaveDeadline}
+                                className="flex-1 h-7 text-xs bg-med-blue hover:bg-blue-600">
+                                <Check className="w-3 h-3 mr-1" />Saqlash
+                              </Button>
+                              {lesson.due_at && (
+                                <Button size="sm" variant="outline" onClick={handleClearDeadline}
+                                  className="h-7 text-xs border-border-custom px-2 text-med-red">
+                                  Olib tashlash
+                                </Button>
+                              )}
+                              <Button size="sm" variant="outline" onClick={() => setDeadlineLessonId(null)}
+                                className="h-7 text-xs border-border-custom px-2">✕</Button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })
@@ -1108,6 +1194,14 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                             </span>
                             <span className="text-sm font-bold flex-1 truncate">{l.title}</span>
                             <div className="flex items-center gap-1.5 shrink-0">
+                              {l.due_at && (
+                                <Badge className={cn('text-[10px] py-0',
+                                  deadlineInfo(l.due_at).urgent
+                                    ? 'bg-med-red/10 text-med-red border-med-red/20'
+                                    : 'bg-med-yellow/10 text-med-yellow border-med-yellow/20')}>
+                                  {deadlineInfo(l.due_at).label}
+                                </Badge>
+                              )}
                               {info?.materials ? (
                                 <Badge variant="outline" className="text-[10px] border-border-custom text-text-3 py-0">
                                   {info.materials} mat.
@@ -1163,7 +1257,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                 </div>
                 {lessonMaterials.length === 0 && (
                   <Button onClick={() => setShowUploadModal(true)}
-                    className="bg-med-blue hover:bg-blue-600 rounded-xl px-6 h-10 font-bold flex items-center gap-2">
+                    className="bg-med-teal hover:bg-teal-600 rounded-xl px-6 h-10 font-bold flex items-center gap-2">
                     <Plus className="w-4 h-4" />Material qo'shish
                   </Button>
                 )}
@@ -1312,7 +1406,7 @@ export default function ProfessorPanel({ onBack }: ProfessorPanelProps) {
                     <div className="flex items-center justify-between">
                       <p className="text-sm text-text-2">{generatedContent.flashcards.length} ta karta tayyorlandi</p>
                       <Button onClick={() => setShowFlashcardStudy(true)}
-                        className="bg-med-blue hover:bg-blue-600 rounded-xl px-6 font-bold flex items-center gap-2 h-9">
+                        className="bg-med-teal hover:bg-teal-600 rounded-xl px-6 font-bold flex items-center gap-2 h-9">
                         <Play className="w-4 h-4" />O'rganishni boshlash
                       </Button>
                     </div>

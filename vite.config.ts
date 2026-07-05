@@ -32,6 +32,14 @@ export default defineConfig(({ mode }) => {
           target: `http://localhost:${env.PORT || 8787}`,
           changeOrigin: true,
         },
+        '/api/data': {
+          target: `http://localhost:${env.PORT || 8787}`,
+          changeOrigin: true,
+        },
+        '/api/embed': {
+          target: `http://localhost:${env.PORT || 8787}`,
+          changeOrigin: true,
+        },
         '/api/tts': {
           target: `http://localhost:${env.PORT || 8787}`,
           changeOrigin: true,

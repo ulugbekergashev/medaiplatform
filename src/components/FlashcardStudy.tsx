@@ -262,7 +262,7 @@ export default function FlashcardStudy({ cards, cardIds, concept, onComplete, on
 
         <div className="flex gap-6 pt-6">
           <Button variant="outline" onClick={onBack} className="flex-1 h-16 rounded-2xl border-white/10 text-text-2 hover:bg-white/5 text-lg font-bold">Yopish</Button>
-          <Button onClick={handleReset} className="flex-1 h-16 bg-med-blue hover:bg-blue-600 rounded-2xl font-black text-lg flex items-center justify-center gap-3 shadow-2xl shadow-med-blue/40">
+          <Button onClick={handleReset} className="flex-1 h-16 bg-med-teal hover:bg-teal-600 rounded-2xl font-black text-lg flex items-center justify-center gap-3 shadow-2xl shadow-med-blue/40">
             <RotateCcw className="w-6 h-6" /> Qayta O'rganish
           </Button>
         </div>

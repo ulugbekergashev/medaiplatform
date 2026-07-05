@@ -1,8 +1,10 @@
 /**
  * Text-to-speech providers (server-side, keys never leave the server).
- * Prefers ElevenLabs (mp3) when configured, falls back to Gemini 2.5 Flash TTS
- * (PCM → WAV). Returns raw audio bytes + content type for the route to stream.
+ * Prefers Edge TTS (free, no key, natural Uzbek voices), then ElevenLabs (mp3,
+ * paid, only if configured), then Gemini 2.5 Flash TTS (PCM → WAV) as last
+ * resort. Returns raw audio bytes + content type for the route to stream.
  */
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { env } from '../env';
 
 export interface TtsResult { bytes: Buffer; contentType: string; }
@@ -14,21 +16,49 @@ const EL_VOICE: Record<string, string> = {
 const GEMINI_VOICE: Record<string, string> = {
   MENTOR: 'Charon', SARDOR: 'Charon', EKSPERT: 'Aoede', AZIZ: 'Puck', DEFAULT: 'Charon',
 };
+// Microsoft Edge neural voices — free, no key. Uzbek-native SARDOR/AZIZ (male)
+// and MADINA/EKSPERT (female) map to the platform's own O'zbek voices.
+const EDGE_VOICE: Record<string, string> = {
+  SARDOR: 'uz-UZ-SardorNeural', AZIZ: 'uz-UZ-SardorNeural', MENTOR: 'uz-UZ-SardorNeural',
+  MADINA: 'uz-UZ-MadinaNeural', EKSPERT: 'uz-UZ-MadinaNeural',
+  DEFAULT: 'uz-UZ-SardorNeural',
+};
 
 const pick = (map: Record<string, string>, speaker: string) =>
   map[(speaker ?? '').toUpperCase()] ?? map.DEFAULT;
 
-export function ttsAvailable(): { elevenlabs: boolean; gemini: boolean } {
-  return { elevenlabs: Boolean(env.ELEVENLABS_API_KEY), gemini: Boolean(env.GEMINI_API_KEY) };
+export function ttsAvailable(): { edge: boolean; elevenlabs: boolean; gemini: boolean } {
+  return { edge: true, elevenlabs: Boolean(env.ELEVENLABS_API_KEY), gemini: Boolean(env.GEMINI_API_KEY) };
 }
 
 export async function synthesize(text: string, speaker: string): Promise<TtsResult> {
-  if (env.ELEVENLABS_API_KEY) {
-    try { return await elevenLabs(text, speaker); }
-    catch (e) { if (!env.GEMINI_API_KEY) throw e; /* else fall through */ }
+  try {
+    return await edgeTts(text, speaker);
+  } catch (e) {
+    if (env.ELEVENLABS_API_KEY) {
+      try { return await elevenLabs(text, speaker); }
+      catch (e2) { if (!env.GEMINI_API_KEY) throw e2; /* else fall through */ }
+    }
+    if (env.GEMINI_API_KEY) return geminiTts(text, speaker);
+    throw e;
   }
-  if (env.GEMINI_API_KEY) return geminiTts(text, speaker);
-  throw new Error('No TTS provider configured (set ELEVENLABS_API_KEY or GEMINI_API_KEY)');
+}
+
+async function edgeTts(text: string, speaker: string): Promise<TtsResult> {
+  const tts = new MsEdgeTTS();
+  try {
+    await tts.setMetadata(pick(EDGE_VOICE, speaker), OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(text);
+    const chunks: Buffer[] = [];
+    for await (const chunk of audioStream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const bytes = Buffer.concat(chunks);
+    if (bytes.length === 0) throw new Error('Edge TTS: audio data topilmadi');
+    return { bytes, contentType: 'audio/mpeg' };
+  } finally {
+    tts.close();
+  }
 }
 
 async function elevenLabs(text: string, speaker: string): Promise<TtsResult> {

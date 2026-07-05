@@ -296,7 +296,7 @@ export default function KnowledgeMap({ onNavigate }: KnowledgeMapProps) {
               ) : (
                 <>
                   <Button 
-                    className="w-full h-14 bg-med-blue hover:bg-blue-600 rounded-2xl font-bold text-lg"
+                    className="w-full h-14 bg-med-teal hover:bg-teal-600 rounded-2xl font-bold text-lg"
                     onClick={() => {
                       if (onNavigate) {
                         toast.success(`"${selectedNode.topic}" sahifasiga o'tyapmiz...`);

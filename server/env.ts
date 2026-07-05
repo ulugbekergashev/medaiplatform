@@ -21,6 +21,8 @@ export const env = {
   // AI providers
   OPENROUTER_API_KEY: str('OPENROUTER_API_KEY'),
   GEMINI_API_KEY: str('GEMINI_API_KEY') || str('VITE_GEMINI_API_KEY') || str('VITE_GOOGLE_API_KEY'),
+  GROQ_API_KEY: str('GROQ_API_KEY'),
+  CEREBRAS_API_KEY: str('CEREBRAS_API_KEY'),
   ELEVENLABS_API_KEY: str('ELEVENLABS_API_KEY') || str('VITE_ELEVENLABS_API_KEY'),
 
   // Model overrides (optional) — comma-separated chains override defaults in ai/models.ts
@@ -58,3 +60,5 @@ export function assertAIConfigured() {
 
 export const hasOpenRouter = () => Boolean(env.OPENROUTER_API_KEY);
 export const hasGemini = () => Boolean(env.GEMINI_API_KEY);
+export const hasGroq = () => Boolean(env.GROQ_API_KEY);
+export const hasCerebras = () => Boolean(env.CEREBRAS_API_KEY);

@@ -9,6 +9,9 @@ This is what makes the teacher→student pipeline actually work across devices f
 2. Open **SQL Editor** → run, in order:
    - `migrations/0001_init.sql`  (tables, pgvector, RAG RPC)
    - `migrations/0002_rls.sql`   (row-level security)
+   - `migrations/0003_enroll_code.sql` (course join codes)
+   - `migrations/0004_user_stats.sql`  (shared XP/streak for leaderboard)
+   - `migrations/0005_deadlines_announcements.sql` (lesson due dates + announcements)
 3. Project Settings → API → copy:
    - **Project URL**, **anon public key**, **service_role key**
 4. Put them in `.env`:

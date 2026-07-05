@@ -225,7 +225,7 @@ export default function LearningModule({ initialTopic }: LearningModuleProps) {
              </div>
              <Button
                onClick={() => handleGenerateClick()}
-               className="bg-med-blue hover:bg-blue-600 text-white px-8 h-16 rounded-2xl font-bold text-lg transition-all shadow-lg shadow-med-blue/20 shrink-0"
+               className="bg-med-teal hover:bg-teal-600 text-white px-8 h-16 rounded-2xl font-bold text-lg transition-all shadow-lg shadow-med-blue/20 shrink-0"
              >
                Yaratish
              </Button>
@@ -655,7 +655,7 @@ export default function LearningModule({ initialTopic }: LearningModuleProps) {
                    placeholder="Savolingizni yozing..." 
                    className="w-full h-16 bg-white/5 border border-white/10 rounded-2xl px-6 text-lg focus:outline-none focus:ring-1 focus:ring-med-blue pr-16 text-white"
                  />
-                 <button className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 bg-med-blue hover:bg-blue-600 rounded-xl flex items-center justify-center text-white transition-colors shadow-lg">
+                 <button className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 bg-med-teal hover:bg-teal-600 rounded-xl flex items-center justify-center text-white transition-colors shadow-lg">
                    <ArrowRight className="w-5 h-5" />
                  </button>
                </div>
