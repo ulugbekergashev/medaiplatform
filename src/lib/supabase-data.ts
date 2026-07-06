@@ -56,7 +56,7 @@ export interface SupaAssignment {
   type: AssignmentType;
   content_json: any;  // already-parsed JSONB from Supabase
   order_index: number;
-  assigned_at: string;
+  created_at: string;
 }
 
 export interface SupaMaterial {
@@ -712,7 +712,6 @@ export async function createAssignment(params: {
       type: params.type,
       content_json: params.contentJson,
       order_index: params.orderIndex,
-      assigned_at: new Date().toISOString(),
     })
     .select()
     .single();

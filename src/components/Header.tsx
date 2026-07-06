@@ -2,16 +2,16 @@ import { useEffect, useState } from 'react';
 import { useTheme } from 'next-themes';
 import { Search, User, Menu, Sun, Moon } from 'lucide-react';
 import { Input } from './ui/input';
-import { useAuth } from '../hooks/useAuth';
+import type { AuthUser } from '../hooks/useAuth';
 
 interface HeaderProps {
+  user: AuthUser | null;
   searchQuery?: string;
   onSearchChange?: (value: string) => void;
   onMenuClick?: () => void;
 }
 
-export default function Header({ searchQuery, onSearchChange, onMenuClick }: HeaderProps) {
-  const { user } = useAuth();
+export default function Header({ user, searchQuery, onSearchChange, onMenuClick }: HeaderProps) {
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);

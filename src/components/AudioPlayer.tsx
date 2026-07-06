@@ -132,7 +132,7 @@ export default function AudioPlayer({ title, script = [], onLineChange }: AudioP
               <span className="text-sm font-black text-white truncate max-w-[260px]">{title || 'Podcast'}</span>
             </div>
             <Badge className="bg-med-green/10 text-med-green border-med-green/20 text-[9px] font-black gap-1 px-2 py-0.5 shrink-0">
-              <Zap className="w-2.5 h-2.5" /> Gemini TTS
+              <Zap className="w-2.5 h-2.5" /> AI ovoz
             </Badge>
           </div>
 

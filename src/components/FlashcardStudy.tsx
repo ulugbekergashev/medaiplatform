@@ -307,8 +307,8 @@ export default function FlashcardStudy({ cards, cardIds, concept, onComplete, on
         >
           <div className="flip-card-inner w-full h-full">
             <Card className="flip-card-front absolute inset-0 bg-[#0F172A] border-2 border-white/10 rounded-[2.5rem] flex flex-col p-8 shadow-[0_50px_100px_-20px_rgba(0,0,0,0.5)] overflow-hidden backface-hidden group-hover/card:border-med-blue/30 transition-colors">
-              <div className="absolute inset-0 bg-gradient-to-br from-med-blue/[0.03] to-transparent" />
-              <div className="absolute top-0 right-0 w-64 h-64 bg-med-blue/5 blur-[100px] rounded-full -mr-32 -mt-32" />
+              <div className="absolute inset-0 bg-gradient-to-br from-med-blue/[0.03] to-transparent pointer-events-none" />
+              <div className="absolute top-0 right-0 w-64 h-64 bg-med-blue/5 blur-[100px] rounded-full -mr-32 -mt-32 pointer-events-none" />
               
               <div className="flex items-center justify-between mb-8 relative z-10">
                 <div className="flex items-center gap-3">
@@ -356,8 +356,8 @@ export default function FlashcardStudy({ cards, cardIds, concept, onComplete, on
             </Card>
 
             <Card className="flip-card-back absolute inset-0 bg-[#0F172A] border-[3px] border-med-blue/20 rounded-[2.5rem] flex flex-col p-8 shadow-[0_50px_100px_-20px_rgba(59,130,246,0.2)] overflow-hidden backface-hidden rotate-y-180">
-              <div className="absolute inset-0 bg-gradient-to-tl from-med-green/[0.03] to-transparent" />
-              <div className="absolute bottom-0 left-0 w-64 h-64 bg-med-green/5 blur-[100px] rounded-full -ml-32 -mb-32" />
+              <div className="absolute inset-0 bg-gradient-to-tl from-med-green/[0.03] to-transparent pointer-events-none" />
+              <div className="absolute bottom-0 left-0 w-64 h-64 bg-med-green/5 blur-[100px] rounded-full -ml-32 -mb-32 pointer-events-none" />
 
               <div className="flex items-center justify-between mb-8 relative z-10">
                 <div className="flex items-center gap-3">

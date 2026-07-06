@@ -29,7 +29,7 @@ export type Page =
 export type Role = 'student' | 'instructor';
 
 export default function App() {
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
 
   const [currentPage, setCurrentPage] = useState<Page>('courses');
   const [role, setRole] = useState<Role>('student');
@@ -177,11 +177,14 @@ export default function App() {
         onNavigate={navigateTo}
         role={effectiveRole}
         onToggleRole={handleToggleRole}
+        user={user}
+        onLogout={logout}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
       />
       <div className="flex-1 flex flex-col min-w-0">
         <Header
+          user={user}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onMenuClick={() => setMobileNavOpen(true)}

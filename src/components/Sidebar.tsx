@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { Page, Role } from '../App';
 import { cn } from '../lib/utils';
-import { useAuth } from '../hooks/useAuth';
+import type { AuthUser } from '../hooks/useAuth';
 
 interface NavItem { id: Page; label: string; icon: any; }
 interface NavSection { title: string; items: NavItem[]; }
@@ -14,6 +14,8 @@ interface SidebarProps {
   onNavigate: (page: Page) => void;
   role: Role;
   onToggleRole: () => void;
+  user: AuthUser | null;
+  onLogout: () => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -58,8 +60,7 @@ const isActive = (currentPage: Page, itemId: Page) =>
   currentPage === itemId ||
   (itemId === 'courses' && (currentPage === 'course' || currentPage === 'lesson'));
 
-export default function Sidebar({ currentPage, onNavigate, role, onToggleRole, mobileOpen, onCloseMobile }: SidebarProps) {
-  const { user, logout } = useAuth();
+export default function Sidebar({ currentPage, onNavigate, role, onToggleRole, user, onLogout, mobileOpen, onCloseMobile }: SidebarProps) {
   const sections = role === 'student' ? STUDENT_SECTIONS : INSTRUCTOR_SECTIONS;
   const displayName = user?.full_name || user?.email || 'Foydalanuvchi';
   const initials = displayName
@@ -162,7 +163,7 @@ export default function Sidebar({ currentPage, onNavigate, role, onToggleRole, m
               </p>
             </div>
             <button
-              onClick={logout}
+              onClick={onLogout}
               title="Chiqish"
               className="w-8 h-8 rounded-lg flex items-center justify-center text-text-3 hover:text-med-red hover:bg-med-red/10 transition-all">
               <LogOut className="w-4 h-4" />
