@@ -145,19 +145,60 @@ export async function generateMindMap(
   return data;
 }
 
-// ─── Podcast ──────────────────────────────────────────────────────────────────
+// ─── Podcast (agentli 2-bosqich: syujet rejasi → to'liq skript) ───────────────
+// Bitta promptli qisqa suhbat "detskiy" chiqardi — NotebookLM darajasi uchun
+// avval mavzuning syujet skeletini (bo'limlar, faktlar, analogiyalar) quramiz,
+// keyin shu skelet asosida uzun tabiiy suhbat yozdiramiz.
 export async function generatePodcast(topic: string, materialText?: string) {
-  const schema = {
+  const matBlock = materialText
+    ? `\n\nMANBA MATERIAL (faqat shundan foydalaning, tashqi fakt qo'shmang):\n${materialText.slice(0, 40000)}`
+    : '';
+
+  // ── 1-bosqich: syujet rejasi ────────────────────────────────────────────────
+  const planSchema = {
+    type: 'object',
+    properties: {
+      hook: { type: 'string', description: "Tinglovchini ushlab qoladigan ochilish — hayratlanarli fakt yoki klinik voqea" },
+      segments: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            goal: { type: 'string', description: "Bu bo'lim tinglovchiga nimani tushuntiradi" },
+            key_facts: { type: 'array', items: { type: 'string' }, description: 'Materialdan aniq raqam/faktlar' },
+            analogy: { type: 'string', description: "Kundalik hayotdan tushunarli o'xshatish" },
+            student_question: { type: 'string', description: "MADINA beradigan aqlli savol yoki uning xato taxmini" },
+          },
+          required: ['goal', 'key_facts', 'student_question'],
+        },
+      },
+      exam_pearls: { type: 'array', items: { type: 'string' }, description: "Imtihonda so'raladigan 2-3 muhim nuqta" },
+      recap: { type: 'string', description: 'Yakuniy 3 ta olib ketadigan xulosa' },
+    },
+    required: ['hook', 'segments', 'exam_pearls', 'recap'],
+  };
+
+  // Reja — tez tier (struktura, sifatli matn 2-bosqichda). Latency uchun muhim.
+  const { data: plan } = await generateJson<any>({
+    tier: 'fast', schema: planSchema,
+    messages: [
+      sys(`Siz tibbiy ta'lim podcastlari uchun world-class ssenariy arxitektorisiz (NotebookLM darajasi). Mavzuni chuqur tahlil qilib, 5-6 bo'limli syujet skeletini qurasiz: nima uchun muhim → asosiy mexanizm → klinik qo'llash → keng tarqalgan xato → imtihon nuqtalari. Har bo'limga materialdan aniq faktlar, tushunarli o'xshatish va MADINA (talaba) beradigan real savol biriktiring. FAQAT berilgan materialdan foydalaning.`),
+      usr(`"${topic}" mavzusi uchun podcast syujet rejasini tuzing.${matBlock}\n\nO'zbek tilida.`),
+    ],
+  });
+
+  // ── 2-bosqich: reja asosida to'liq tabiiy suhbat ────────────────────────────
+  const scriptSchema = {
     type: 'object',
     properties: {
       title: { type: 'string' },
-      duration: { type: 'string' },
+      duration: { type: 'string', description: "masalan '8-10 daqiqa'" },
       script: {
         type: 'array',
         items: {
           type: 'object',
           properties: {
-            speaker: { type: 'string', enum: ['SARDOR', 'AZIZ'] },
+            speaker: { type: 'string', enum: ['SARDOR', 'MADINA'] },
             text: { type: 'string' },
           },
           required: ['speaker', 'text'],
@@ -167,24 +208,73 @@ export async function generatePodcast(topic: string, materialText?: string) {
     required: ['title', 'duration', 'script'],
   };
 
-  const content = materialText
-    ? `DIQQAT: Faqat quyidagi material asosida "${topic}" mavzusida SARDOR (o'qituvchi) va AZIZ (talaba) o'rtasidagi suhbat skriptini yarating. Begona ma'lumot qo'shmang.\n\nMaterial:\n${materialText.slice(0, 40000)}\n\n6-8 navbat, klinik misollar bilan. O'zbek tilida.`
-    : `"${topic}" mavzusida SARDOR (o'qituvchi) va AZIZ (talaba) o'rtasidagi chuqur tahliliy suhbat skriptini yarating. NotebookLM uslubida, 6-8 navbat. O'zbek tilida.`;
-
   const { data } = await generateJson({
-    tier: 'reason', schema,
+    tier: 'fast', schema: scriptSchema,
     messages: [
-      sys('Siz tibbiy podcast ssenariychisisiz. SARDOR va AZIZ suhbatini klinik misollar bilan yarating. O\'zbek tilida.'),
-      usr(content),
+      sys(`Siz NotebookLM uslubidagi tibbiy podcast ssenariychisiz. Ikki notiq:
+• SARDOR — tajribali o'qituvchi, aniq va qiziqarli tushuntiradi, real klinik misollar keltiradi.
+• MADINA — zukko talaba, aqlli savollar beradi, ba'zan xato taxmin qilib SARDOR uni to'g'rilaydi.
+QOIDALAR:
+1. Tabiiy, jonli suhbat — quruq ma'ruza EMAS. Bir-birini bo'ladi, "ha aynan", "to'xtang, ya'ni..." kabi real nutq.
+2. Har bir reja bo'limini to'liq ochib bering: fakt → o'xshatish → savol → tushuntirish.
+3. 14-18 navbat. Har navbat 2-4 gap, mazmunli.
+4. Raqamlar va klinik detallarni saqlang. Imtihon nuqtalarini suhbat ichida tabiiy joylang.
+5. FAQAT O'zbek tilida. Tibbiy atamalar to'g'ri ishlatilsin.`),
+      usr(`Quyidagi syujet rejasi asosida "${topic}" bo'yicha to'liq podcast skriptini yozing:\n\n${JSON.stringify(plan, null, 2)}`),
     ],
   });
   return data;
 }
 
-// ─── Presentation ─────────────────────────────────────────────────────────────
+// ─── Presentation (agentli 2-bosqich: hikoya rejasi → professional slaydlar) ──
+// Bitta prompt "detskiy" slayd chiqardi. NotebookLM/TED darajasi uchun avval
+// prezentatsiyaning hikoya yoyini (narrative arc) rejalashtiramiz, keyin har
+// slaydni to'liq matn, subtitle va ma'ruzachi izohi bilan yozdiramiz.
 export async function generatePresentation(
   topic: string, materialText?: string, config?: GenerationConfig,
 ) {
+  const slidesCount = config?.depth === 'deep' ? 10 : 7;
+  const isSpecialist = config?.complexity === 'specialist';
+  const matBlock = materialText
+    ? `\n\nMANBA MATERIAL (faqat shundan foydalaning):\n${materialText.slice(0, 45000)}`
+    : '';
+
+  // ── 1-bosqich: hikoya rejasi (qaysi slayd nima maqsadda) ────────────────────
+  const outlineSchema = {
+    type: 'object',
+    properties: {
+      title: { type: 'string' },
+      big_idea: { type: 'string', description: "Butun taqdimotning 1 gaplik asosiy g'oyasi" },
+      slides: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            layout: {
+              type: 'string',
+              enum: ['hero', 'definition', 'stat', 'comparison', 'list', 'timeline', 'warning', 'insight', 'grid', 'case-study'],
+            },
+            goal: { type: 'string', description: "Bu slayd nimani yetkazadi" },
+            key_points: { type: 'array', items: { type: 'string' }, description: 'Materialdan aniq faktlar/raqamlar' },
+          },
+          required: ['title', 'layout', 'goal', 'key_points'],
+        },
+      },
+    },
+    required: ['title', 'big_idea', 'slides'],
+  };
+
+  // Reja — tez tier (struktura). Slayd matnini sifatli model 2-bosqichda yozadi.
+  const { data: outline } = await generateJson<any>({
+    tier: 'fast', schema: outlineSchema,
+    messages: [
+      sys(`Siz world-class tibbiy taqdimot arxitektorisiz (TED-talk / NotebookLM darajasi). Mavzuni bitta kuchli "big idea" atrofida ${slidesCount} slaydli hikoya yoyiga joylashtirasiz: ilgak → ta'rif → mexanizm/raqamlar → klinik qo'llash → taqqoslash/ogohlantirish → yakuniy insight. Har slaydga aniq maqsad va materialdan real faktlar biriktiring. Har xil layoutlardan foydalaning (bir xil layout ketma-ket kelmasin).`),
+      usr(`"${topic}" mavzusi uchun ${slidesCount} slaydli taqdimot rejasini tuzing.${matBlock}\n\n${langOf(config)}.`),
+    ],
+  });
+
+  // ── 2-bosqich: reja asosida to'liq, sayqallangan slaydlar ───────────────────
   const schema = {
     type: 'object',
     properties: {
@@ -195,11 +285,13 @@ export async function generatePresentation(
           type: 'object',
           properties: {
             title: { type: 'string' },
+            subtitle: { type: 'string', description: 'Sarlavha ostidagi qisqa kontekst qatori (ixtiyoriy)' },
             content: { type: 'array', items: { type: 'string' } },
             layout: {
               type: 'string',
               enum: ['hero', 'definition', 'stat', 'comparison', 'list', 'timeline', 'warning', 'insight', 'grid', 'case-study'],
             },
+            notes: { type: 'string', description: "Ma'ruzachi izohi — slaydni tushuntirish uchun 2-3 gap" },
           },
           required: ['title', 'content', 'layout'],
         },
@@ -208,33 +300,33 @@ export async function generatePresentation(
     required: ['title', 'slides'],
   };
 
-  const slidesCount = config?.depth === 'deep' ? 12 : 8;
-  const isSpecialist = config?.complexity === 'specialist';
-  const systemPrompt = `Siz world-class tibbiy ta'lim prezentatsiyalari yaratuvchi mutaxassisiz.
-Maqsad: Google NotebookLM yoki TED-talk darajasida VIZUAL VA TA'SIRCHAN slaydlar.
+  const systemPrompt = `Siz world-class tibbiy taqdimot dizayneri va matn muharririsiz.
+Berilgan reja asosida har slaydni PUXTA, ta'sirchan matn bilan to'ldirasiz.
 
-MUHIM QOIDALAR:
-1. Har slaydda MAKSIMUM 4 element (content array).
-2. "stat" layoutda ALBATTA real raqamlar ishlat.
-3. "hero" faqat birinchi slayd — kuchli sarlavha + 1 zarba beruvchi fakt.
-4. "insight" — eng muhim bir xulosa, qo'shtirnoqda.
-5. "definition" — qisqa, aniq ta'rif (max 2 gap).
-6. "warning" — jiddiy klinik ogohlantirish.
-7. "case-study" — content[0] klinik holat, content[1] xulosa/tashxis.
-8. "timeline" — ketma-ket bosqichlar.
-9. "comparison" — ikki tomon.
-10. "grid" — 4 ta qisqa mustaqil fakt.
+LAYOUT QOIDALARI (matn shakli layoutga MOS bo'lsin):
+- "hero" — content[0] = kuchli sarlavha, content[1] = 1 zarba beruvchi fakt.
+- "stat" — har element "Yorliq: qiymat" formatida, ALBATTA real raqamlar.
+- "insight" — content[0] = eng muhim xulosa (qo'shtirnoqsiz, kuchli gap).
+- "definition" — content[0] = aniq ta'rif (1-2 gap), qolganlari nyuanslar.
+- "warning" — content[0] = jiddiy klinik ogohlantirish sarlavhasi.
+- "case-study" — content[0] = klinik holat, content[1] = xulosa/tashxis.
+- "timeline" — ketma-ket bosqichlar (fe'l bilan boshlansin).
+- "comparison" — teng miqdorda ikki tomon faktlari.
+- "grid" — roppa-rosa 4 ta qisqa mustaqil fakt.
+- "list" — 3-5 mazmunli band, har biri to'liq fikr.
 
-SLAYD TARTIBI: hero → definition → stat → [mos layoutlar] → insight.
-${isSpecialist ? 'Daraja: mutaxassis (USMLE Step 2-3)' : 'Daraja: tibbiyot talabasi'}
-Fokus: ${config?.focus || 'umumiy klinik'}. Til: ${langOf(config)}.`;
-
-  const content = materialText
-    ? `"${topic}" mavzusida ${slidesCount} ta PROFESSIONAL slayd yarating. FAQAT quyidagi materialdan foydalaning.\n\nMaterial:\n${materialText.slice(0, 45000)}`
-    : `"${topic}" mavzusida ${slidesCount} ta PROFESSIONAL slayd yarating. Real raqamlar, klinik faktlar bilan boyiting.`;
+UMUMIY:
+1. Slayddagi matn qisqa, aniq, "so'z suvi"siz. Har element o'ziga yetarli.
+2. Raqam va klinik detallarni saqlang — umumiy gaplar EMAS.
+3. Har slaydga "notes" — o'qituvchi og'zaki tushuntiradigan 2-3 gap.
+4. ${isSpecialist ? "Daraja: mutaxassis (USMLE Step 2-3)" : "Daraja: tibbiyot talabasi"}. Til: ${langOf(config)}.`;
 
   const { data } = await generateJson({
-    tier: 'reason', schema, messages: [sys(systemPrompt), usr(content)],
+    tier: 'fast', schema,
+    messages: [
+      sys(systemPrompt),
+      usr(`Quyidagi reja (big idea: "${outline.big_idea}") asosida to'liq slaydlarni yozing:\n\n${JSON.stringify(outline.slides, null, 2)}`),
+    ],
   });
   return data;
 }

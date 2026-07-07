@@ -61,59 +61,39 @@ import { Router } from "express";
 
 // server/ai/models.ts
 var DEFAULTS = {
-  // High volume, low latency: flashcards, quiz, mindmap, simple chat
+  // High volume, low latency: flashcards, quiz, mindmap, chat, tutor
   fast: [
+    "google-direct/gemini-2.5-flash",
+    // free tier, best Uzbek among fast models
+    "groq/llama-3.3-70b-versatile",
+    // free, sub-second
     "qwen/qwen3-next-80b-a3b-instruct:free",
     "meta-llama/llama-3.3-70b-instruct:free",
     "deepseek/deepseek-v4-flash",
-    // ~$0.09/M in — negligible
+    // ~$0.09/M — negligible
     "google/gemini-2.5-flash-lite"
-    // paid fallback, 1M ctx
   ],
-  // Deep generation: clinical cases, presentations, DDx, virtual patient
+  // Deep generation: presentations, podcasts, clinical cases, virtual patients
   reason: [
-    "nvidia/nemotron-3-super-120b-a12b:free",
-    // 1M ctx, strong, free
+    "moonshotai/kimi-k2.5",
+    // flagship writing quality, ~$0.4/M in
+    "google-direct/gemini-2.5-pro",
+    // top quality when free quota allows
     "qwen/qwen3-235b-a22b-2507",
-    // ~$0.10/M — excellent quality/price
-    "qwen/qwen3-next-80b-a3b-instruct:free",
-    "deepseek/deepseek-v4-flash"
+    // ~$0.10/M strong backup
+    "google-direct/gemini-2.5-flash",
+    "cerebras/gpt-oss-120b",
+    // free, 1M tok/day
+    "nvidia/nemotron-3-super-120b-a12b:free"
   ],
   // Evaluation / grading — needs reasoning + consistency
   judge: [
+    "moonshotai/kimi-k2-thinking",
     "qwen/qwen3-235b-a22b-thinking-2507",
-    // ~$0.10/M reasoning
-    "nvidia/nemotron-3-super-120b-a12b:free",
-    "qwen/qwen3-235b-a22b-2507"
+    "google-direct/gemini-2.5-flash",
+    "cerebras/gpt-oss-120b"
   ]
 };
-var GEMINI_PRIORITY = {
-  fast: ["google-direct/gemini-2.5-flash"],
-  reason: ["google-direct/gemini-2.5-flash"],
-  judge: ["google-direct/gemini-2.5-flash"]
-};
-var GROQ_PRIORITY = {
-  fast: ["groq/llama-3.3-70b-versatile"],
-  reason: ["groq/openai/gpt-oss-120b"],
-  judge: []
-};
-var CEREBRAS_PRIORITY = {
-  fast: [],
-  reason: ["cerebras/gpt-oss-120b"],
-  judge: ["cerebras/gpt-oss-120b"]
-};
-function parseChain(raw) {
-  return raw.split(",").map((s) => s.trim()).filter(Boolean);
-}
-function chainFor(tier) {
-  const override = tier === "fast" ? env.MODELS_FAST : tier === "reason" ? env.MODELS_REASON : env.MODELS_JUDGE;
-  if (override) return parseChain(override);
-  let chain = [...DEFAULTS[tier]];
-  if (hasCerebras()) chain = [...CEREBRAS_PRIORITY[tier], ...chain];
-  if (hasGroq()) chain = [...GROQ_PRIORITY[tier], ...chain];
-  if (hasGemini()) chain = [...GEMINI_PRIORITY[tier], ...chain];
-  return chain;
-}
 function providerOf(modelId) {
   for (const prefix of ["google-direct/", "groq/", "cerebras/"]) {
     if (modelId.startsWith(prefix)) {
@@ -121,6 +101,20 @@ function providerOf(modelId) {
     }
   }
   return { provider: "openrouter", model: modelId };
+}
+var PROVIDER_AVAILABLE = {
+  "google-direct": hasGemini,
+  groq: hasGroq,
+  cerebras: hasCerebras,
+  openrouter: hasOpenRouter
+};
+function parseChain(raw) {
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+}
+function chainFor(tier) {
+  const override = tier === "fast" ? env.MODELS_FAST : tier === "reason" ? env.MODELS_REASON : env.MODELS_JUDGE;
+  const chain = override ? parseChain(override) : DEFAULTS[tier];
+  return chain.filter((id) => PROVIDER_AVAILABLE[providerOf(id).provider]());
 }
 
 // server/ai/providers/openrouter.ts
@@ -325,38 +319,68 @@ async function callCerebras(call) {
 function extractJson(raw) {
   const text = (raw ?? "").trim();
   if (!text) throw new JsonParseError("empty model output", raw);
+  const done = (o) => normalizeSchemaEcho(o);
   try {
-    return JSON.parse(text);
+    return done(JSON.parse(text));
   } catch {
   }
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) {
     const candidate = fenced[1].trim();
     try {
-      return JSON.parse(candidate);
+      return done(JSON.parse(candidate));
     } catch {
     }
     try {
-      return JSON.parse(repair(candidate));
+      return done(JSON.parse(repair(candidate)));
     } catch {
     }
   }
   const sliced = sliceBalanced(text);
   if (sliced) {
     try {
-      return JSON.parse(sliced);
+      return done(JSON.parse(sliced));
     } catch {
     }
     try {
-      return JSON.parse(repair(sliced));
+      return done(JSON.parse(repair(sliced)));
     } catch {
     }
   }
   try {
-    return JSON.parse(repair(text));
+    return done(JSON.parse(repair(text)));
   } catch {
   }
   throw new JsonParseError("could not parse JSON from model output", raw);
+}
+function isSchemaEcho(o) {
+  return o && typeof o === "object" && !Array.isArray(o) && o.type === "object" && o.properties && typeof o.properties === "object";
+}
+function unwrapProp(p) {
+  if (p && typeof p === "object" && !Array.isArray(p)) {
+    if ("value" in p) return normalizeSchemaEcho(p.value);
+    if (p.type === "object" && p.properties) return normalizeSchemaEcho(p);
+    if (p.type === "array") {
+      const items = p.value ?? p.items ?? p.default ?? [];
+      return Array.isArray(items) ? items.map(normalizeSchemaEcho) : [];
+    }
+    if ("default" in p) return normalizeSchemaEcho(p.default);
+  }
+  return normalizeSchemaEcho(p);
+}
+function normalizeSchemaEcho(node) {
+  if (Array.isArray(node)) return node.map(normalizeSchemaEcho);
+  if (node && typeof node === "object") {
+    if (isSchemaEcho(node)) {
+      const out2 = {};
+      for (const [k, v] of Object.entries(node.properties)) out2[k] = unwrapProp(v);
+      return out2;
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(node)) out[k] = normalizeSchemaEcho(v);
+    return out;
+  }
+  return node;
 }
 function sliceBalanced(s) {
   const startObj = s.indexOf("{");
@@ -700,17 +724,53 @@ ${materialText.slice(0, 3e4)}
   return data;
 }
 async function generatePodcast(topic, materialText) {
-  const schema = {
+  const matBlock = materialText ? `
+
+MANBA MATERIAL (faqat shundan foydalaning, tashqi fakt qo'shmang):
+${materialText.slice(0, 4e4)}` : "";
+  const planSchema = {
+    type: "object",
+    properties: {
+      hook: { type: "string", description: "Tinglovchini ushlab qoladigan ochilish \u2014 hayratlanarli fakt yoki klinik voqea" },
+      segments: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            goal: { type: "string", description: "Bu bo'lim tinglovchiga nimani tushuntiradi" },
+            key_facts: { type: "array", items: { type: "string" }, description: "Materialdan aniq raqam/faktlar" },
+            analogy: { type: "string", description: "Kundalik hayotdan tushunarli o'xshatish" },
+            student_question: { type: "string", description: "MADINA beradigan aqlli savol yoki uning xato taxmini" }
+          },
+          required: ["goal", "key_facts", "student_question"]
+        }
+      },
+      exam_pearls: { type: "array", items: { type: "string" }, description: "Imtihonda so'raladigan 2-3 muhim nuqta" },
+      recap: { type: "string", description: "Yakuniy 3 ta olib ketadigan xulosa" }
+    },
+    required: ["hook", "segments", "exam_pearls", "recap"]
+  };
+  const { data: plan } = await generateJson({
+    tier: "fast",
+    schema: planSchema,
+    messages: [
+      sys(`Siz tibbiy ta'lim podcastlari uchun world-class ssenariy arxitektorisiz (NotebookLM darajasi). Mavzuni chuqur tahlil qilib, 5-6 bo'limli syujet skeletini qurasiz: nima uchun muhim \u2192 asosiy mexanizm \u2192 klinik qo'llash \u2192 keng tarqalgan xato \u2192 imtihon nuqtalari. Har bo'limga materialdan aniq faktlar, tushunarli o'xshatish va MADINA (talaba) beradigan real savol biriktiring. FAQAT berilgan materialdan foydalaning.`),
+      usr(`"${topic}" mavzusi uchun podcast syujet rejasini tuzing.${matBlock}
+
+O'zbek tilida.`)
+    ]
+  });
+  const scriptSchema = {
     type: "object",
     properties: {
       title: { type: "string" },
-      duration: { type: "string" },
+      duration: { type: "string", description: "masalan '8-10 daqiqa'" },
       script: {
         type: "array",
         items: {
           type: "object",
           properties: {
-            speaker: { type: "string", enum: ["SARDOR", "AZIZ"] },
+            speaker: { type: "string", enum: ["SARDOR", "MADINA"] },
             text: { type: "string" }
           },
           required: ["speaker", "text"]
@@ -719,23 +779,67 @@ async function generatePodcast(topic, materialText) {
     },
     required: ["title", "duration", "script"]
   };
-  const content = materialText ? `DIQQAT: Faqat quyidagi material asosida "${topic}" mavzusida SARDOR (o'qituvchi) va AZIZ (talaba) o'rtasidagi suhbat skriptini yarating. Begona ma'lumot qo'shmang.
-
-Material:
-${materialText.slice(0, 4e4)}
-
-6-8 navbat, klinik misollar bilan. O'zbek tilida.` : `"${topic}" mavzusida SARDOR (o'qituvchi) va AZIZ (talaba) o'rtasidagi chuqur tahliliy suhbat skriptini yarating. NotebookLM uslubida, 6-8 navbat. O'zbek tilida.`;
   const { data } = await generateJson({
-    tier: "reason",
-    schema,
+    tier: "fast",
+    schema: scriptSchema,
     messages: [
-      sys("Siz tibbiy podcast ssenariychisisiz. SARDOR va AZIZ suhbatini klinik misollar bilan yarating. O'zbek tilida."),
-      usr(content)
+      sys(`Siz NotebookLM uslubidagi tibbiy podcast ssenariychisiz. Ikki notiq:
+\u2022 SARDOR \u2014 tajribali o'qituvchi, aniq va qiziqarli tushuntiradi, real klinik misollar keltiradi.
+\u2022 MADINA \u2014 zukko talaba, aqlli savollar beradi, ba'zan xato taxmin qilib SARDOR uni to'g'rilaydi.
+QOIDALAR:
+1. Tabiiy, jonli suhbat \u2014 quruq ma'ruza EMAS. Bir-birini bo'ladi, "ha aynan", "to'xtang, ya'ni..." kabi real nutq.
+2. Har bir reja bo'limini to'liq ochib bering: fakt \u2192 o'xshatish \u2192 savol \u2192 tushuntirish.
+3. 14-18 navbat. Har navbat 2-4 gap, mazmunli.
+4. Raqamlar va klinik detallarni saqlang. Imtihon nuqtalarini suhbat ichida tabiiy joylang.
+5. FAQAT O'zbek tilida. Tibbiy atamalar to'g'ri ishlatilsin.`),
+      usr(`Quyidagi syujet rejasi asosida "${topic}" bo'yicha to'liq podcast skriptini yozing:
+
+${JSON.stringify(plan, null, 2)}`)
     ]
   });
   return data;
 }
 async function generatePresentation(topic, materialText, config) {
+  const slidesCount = config?.depth === "deep" ? 10 : 7;
+  const isSpecialist = config?.complexity === "specialist";
+  const matBlock = materialText ? `
+
+MANBA MATERIAL (faqat shundan foydalaning):
+${materialText.slice(0, 45e3)}` : "";
+  const outlineSchema = {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      big_idea: { type: "string", description: "Butun taqdimotning 1 gaplik asosiy g'oyasi" },
+      slides: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            layout: {
+              type: "string",
+              enum: ["hero", "definition", "stat", "comparison", "list", "timeline", "warning", "insight", "grid", "case-study"]
+            },
+            goal: { type: "string", description: "Bu slayd nimani yetkazadi" },
+            key_points: { type: "array", items: { type: "string" }, description: "Materialdan aniq faktlar/raqamlar" }
+          },
+          required: ["title", "layout", "goal", "key_points"]
+        }
+      }
+    },
+    required: ["title", "big_idea", "slides"]
+  };
+  const { data: outline } = await generateJson({
+    tier: "fast",
+    schema: outlineSchema,
+    messages: [
+      sys(`Siz world-class tibbiy taqdimot arxitektorisiz (TED-talk / NotebookLM darajasi). Mavzuni bitta kuchli "big idea" atrofida ${slidesCount} slaydli hikoya yoyiga joylashtirasiz: ilgak \u2192 ta'rif \u2192 mexanizm/raqamlar \u2192 klinik qo'llash \u2192 taqqoslash/ogohlantirish \u2192 yakuniy insight. Har slaydga aniq maqsad va materialdan real faktlar biriktiring. Har xil layoutlardan foydalaning (bir xil layout ketma-ket kelmasin).`),
+      usr(`"${topic}" mavzusi uchun ${slidesCount} slaydli taqdimot rejasini tuzing.${matBlock}
+
+${langOf(config)}.`)
+    ]
+  });
   const schema = {
     type: "object",
     properties: {
@@ -746,11 +850,13 @@ async function generatePresentation(topic, materialText, config) {
           type: "object",
           properties: {
             title: { type: "string" },
+            subtitle: { type: "string", description: "Sarlavha ostidagi qisqa kontekst qatori (ixtiyoriy)" },
             content: { type: "array", items: { type: "string" } },
             layout: {
               type: "string",
               enum: ["hero", "definition", "stat", "comparison", "list", "timeline", "warning", "insight", "grid", "case-study"]
-            }
+            },
+            notes: { type: "string", description: "Ma'ruzachi izohi \u2014 slaydni tushuntirish uchun 2-3 gap" }
           },
           required: ["title", "content", "layout"]
         }
@@ -758,34 +864,35 @@ async function generatePresentation(topic, materialText, config) {
     },
     required: ["title", "slides"]
   };
-  const slidesCount = config?.depth === "deep" ? 12 : 8;
-  const isSpecialist = config?.complexity === "specialist";
-  const systemPrompt = `Siz world-class tibbiy ta'lim prezentatsiyalari yaratuvchi mutaxassisiz.
-Maqsad: Google NotebookLM yoki TED-talk darajasida VIZUAL VA TA'SIRCHAN slaydlar.
+  const systemPrompt = `Siz world-class tibbiy taqdimot dizayneri va matn muharririsiz.
+Berilgan reja asosida har slaydni PUXTA, ta'sirchan matn bilan to'ldirasiz.
 
-MUHIM QOIDALAR:
-1. Har slaydda MAKSIMUM 4 element (content array).
-2. "stat" layoutda ALBATTA real raqamlar ishlat.
-3. "hero" faqat birinchi slayd \u2014 kuchli sarlavha + 1 zarba beruvchi fakt.
-4. "insight" \u2014 eng muhim bir xulosa, qo'shtirnoqda.
-5. "definition" \u2014 qisqa, aniq ta'rif (max 2 gap).
-6. "warning" \u2014 jiddiy klinik ogohlantirish.
-7. "case-study" \u2014 content[0] klinik holat, content[1] xulosa/tashxis.
-8. "timeline" \u2014 ketma-ket bosqichlar.
-9. "comparison" \u2014 ikki tomon.
-10. "grid" \u2014 4 ta qisqa mustaqil fakt.
+LAYOUT QOIDALARI (matn shakli layoutga MOS bo'lsin):
+- "hero" \u2014 content[0] = kuchli sarlavha, content[1] = 1 zarba beruvchi fakt.
+- "stat" \u2014 har element "Yorliq: qiymat" formatida, ALBATTA real raqamlar.
+- "insight" \u2014 content[0] = eng muhim xulosa (qo'shtirnoqsiz, kuchli gap).
+- "definition" \u2014 content[0] = aniq ta'rif (1-2 gap), qolganlari nyuanslar.
+- "warning" \u2014 content[0] = jiddiy klinik ogohlantirish sarlavhasi.
+- "case-study" \u2014 content[0] = klinik holat, content[1] = xulosa/tashxis.
+- "timeline" \u2014 ketma-ket bosqichlar (fe'l bilan boshlansin).
+- "comparison" \u2014 teng miqdorda ikki tomon faktlari.
+- "grid" \u2014 roppa-rosa 4 ta qisqa mustaqil fakt.
+- "list" \u2014 3-5 mazmunli band, har biri to'liq fikr.
 
-SLAYD TARTIBI: hero \u2192 definition \u2192 stat \u2192 [mos layoutlar] \u2192 insight.
-${isSpecialist ? "Daraja: mutaxassis (USMLE Step 2-3)" : "Daraja: tibbiyot talabasi"}
-Fokus: ${config?.focus || "umumiy klinik"}. Til: ${langOf(config)}.`;
-  const content = materialText ? `"${topic}" mavzusida ${slidesCount} ta PROFESSIONAL slayd yarating. FAQAT quyidagi materialdan foydalaning.
-
-Material:
-${materialText.slice(0, 45e3)}` : `"${topic}" mavzusida ${slidesCount} ta PROFESSIONAL slayd yarating. Real raqamlar, klinik faktlar bilan boyiting.`;
+UMUMIY:
+1. Slayddagi matn qisqa, aniq, "so'z suvi"siz. Har element o'ziga yetarli.
+2. Raqam va klinik detallarni saqlang \u2014 umumiy gaplar EMAS.
+3. Har slaydga "notes" \u2014 o'qituvchi og'zaki tushuntiradigan 2-3 gap.
+4. ${isSpecialist ? "Daraja: mutaxassis (USMLE Step 2-3)" : "Daraja: tibbiyot talabasi"}. Til: ${langOf(config)}.`;
   const { data } = await generateJson({
-    tier: "reason",
+    tier: "fast",
     schema,
-    messages: [sys(systemPrompt), usr(content)]
+    messages: [
+      sys(systemPrompt),
+      usr(`Quyidagi reja (big idea: "${outline.big_idea}") asosida to'liq slaydlarni yozing:
+
+${JSON.stringify(outline.slides, null, 2)}`)
+    ]
   });
   return data;
 }

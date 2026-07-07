@@ -57,8 +57,10 @@ export type SlideLayout = 'definition' | 'stat' | 'comparison' | 'list' | 'timel
 
 export interface Slide {
   title: string;
+  subtitle?: string;       // qisqa kontekst qatori sarlavha ostida
   content: string[];
   layout?: SlideLayout;
+  notes?: string;          // ma'ruzachi izohi (speaker notes)
   data?: any; // For charts or matrix
 }
 

@@ -8,29 +8,71 @@
 export function extractJson<T = any>(raw: string): T {
   const text = (raw ?? '').trim();
   if (!text) throw new JsonParseError('empty model output', raw);
+  const done = (o: unknown) => normalizeSchemaEcho(o) as T;
 
   // 1. Straight parse
-  try { return JSON.parse(text) as T; } catch { /* continue */ }
+  try { return done(JSON.parse(text)); } catch { /* continue */ }
 
   // 2. Fenced ```json ... ``` block
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) {
     const candidate = fenced[1].trim();
-    try { return JSON.parse(candidate) as T; } catch { /* continue */ }
-    try { return JSON.parse(repair(candidate)) as T; } catch { /* continue */ }
+    try { return done(JSON.parse(candidate)); } catch { /* continue */ }
+    try { return done(JSON.parse(repair(candidate))); } catch { /* continue */ }
   }
 
   // 3. First balanced { } or [ ] slice
   const sliced = sliceBalanced(text);
   if (sliced) {
-    try { return JSON.parse(sliced) as T; } catch { /* continue */ }
-    try { return JSON.parse(repair(sliced)) as T; } catch { /* continue */ }
+    try { return done(JSON.parse(sliced)); } catch { /* continue */ }
+    try { return done(JSON.parse(repair(sliced))); } catch { /* continue */ }
   }
 
   // 4. Repair the whole thing
-  try { return JSON.parse(repair(text)) as T; } catch { /* continue */ }
+  try { return done(JSON.parse(repair(text))); } catch { /* continue */ }
 
   throw new JsonParseError('could not parse JSON from model output', raw);
+}
+
+/**
+ * Some fast models (notably Gemini Flash) occasionally echo the JSON *schema*
+ * back instead of the data — wrapping every value as `{ type, value }` and
+ * arrays as `{ type:'array', items:[...] }`, with a top-level
+ * `{ type:'object', properties:{...} }`. That parses as valid JSON but the
+ * wrong shape, so the repair pass never fires. This unwraps such echoes back
+ * into plain data. No-op for correctly-shaped output.
+ */
+function isSchemaEcho(o: any): boolean {
+  return o && typeof o === 'object' && !Array.isArray(o)
+    && o.type === 'object' && o.properties && typeof o.properties === 'object';
+}
+
+function unwrapProp(p: any): any {
+  if (p && typeof p === 'object' && !Array.isArray(p)) {
+    if ('value' in p) return normalizeSchemaEcho(p.value);
+    if (p.type === 'object' && p.properties) return normalizeSchemaEcho(p);
+    if (p.type === 'array') {
+      const items = p.value ?? p.items ?? p.default ?? [];
+      return Array.isArray(items) ? items.map(normalizeSchemaEcho) : [];
+    }
+    if ('default' in p) return normalizeSchemaEcho(p.default);
+  }
+  return normalizeSchemaEcho(p);
+}
+
+export function normalizeSchemaEcho(node: any): any {
+  if (Array.isArray(node)) return node.map(normalizeSchemaEcho);
+  if (node && typeof node === 'object') {
+    if (isSchemaEcho(node)) {
+      const out: Record<string, any> = {};
+      for (const [k, v] of Object.entries(node.properties)) out[k] = unwrapProp(v);
+      return out;
+    }
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(node)) out[k] = normalizeSchemaEcho(v);
+    return out;
+  }
+  return node;
 }
 
 /** Find the first complete top-level {...} or [...] respecting strings/escapes. */

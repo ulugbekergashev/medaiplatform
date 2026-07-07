@@ -564,6 +564,15 @@ function SlideShell({
         </span>
       </div>
 
+      {/* subtitle (agar bo'lsa, hero'dan tashqari) */}
+      {slide.subtitle && layoutKey !== 'hero' && (
+        <div className="absolute top-5 left-16 z-10 max-w-[60%]">
+          <span className="text-[11px] font-semibold" style={{ color: `${accent.secondary}99` }}>
+            {slide.subtitle}
+          </span>
+        </div>
+      )}
+
       {/* content */}
       <div className="flex-1 min-h-0 relative">
         {renderContent()}
@@ -737,6 +746,14 @@ export default function Slideshow({ data }: SlideshowProps) {
           />
         </div>
       </div>
+
+      {/* ── SPEAKER NOTES ── */}
+      {!fullscreen && slide.notes && (
+        <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-bg-secondary/40 border border-border-custom">
+          <span className="text-[10px] font-black uppercase tracking-widest text-text-3 shrink-0 mt-0.5">Izoh</span>
+          <p className="text-xs text-text-2 leading-relaxed">{slide.notes}</p>
+        </div>
+      )}
 
       {/* ── THUMBNAIL BAR ── */}
       {!fullscreen && (

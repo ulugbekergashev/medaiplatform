@@ -382,7 +382,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
   const LeftPanel = () => {
     const initials = cc.patient.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
     return (
-      <div className="w-64 shrink-0 flex flex-col gap-3 min-h-0">
+      <div className="w-full @3xl:w-64 @3xl:shrink-0 flex flex-col gap-3 @3xl:min-h-0">
         {/* Bemor karta */}
         <Card className="bg-[#0f1623] border-white/8 shrink-0">
           <CardContent className="p-4 space-y-4">
@@ -473,7 +473,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
   // RENDER
   // ════════════════════════════════════════════════════════════════════════════
   return (
-    <div className="flex flex-col h-full gap-3 min-h-0">
+    <div className="@container flex flex-col h-full gap-3 min-h-0">
 
       {/* ── Asosiy shikoyat banner ── */}
       <div className="bg-red-500/[0.08] border border-red-500/20 rounded-2xl px-5 py-3 shrink-0">
@@ -488,7 +488,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
           {/* ══ ANAMNEZ ══ */}
           {phase === 'anamnez' && (
             <motion.div key="anamnez" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="flex gap-3 h-full min-h-0">
+              className="flex flex-col @3xl:flex-row gap-3 h-full min-h-0 overflow-y-auto @3xl:overflow-hidden">
 
               <LeftPanel />
 
@@ -581,7 +581,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
               </Card>
 
               {/* O'ng panel */}
-              <div className="w-64 shrink-0 flex flex-col gap-3 min-h-0 overflow-y-auto">
+              <div className="w-full @3xl:w-64 @3xl:shrink-0 flex flex-col gap-3 @3xl:min-h-0 @3xl:overflow-y-auto">
                 <StageCard />
                 <DDxCard />
                 <OrderCard />
@@ -592,7 +592,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
           {/* ══ TEKSHIRUVLAR ══ */}
           {phase === 'tekshiruvlar' && (
             <motion.div key="tekshiruvlar" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="flex gap-3 h-full min-h-0">
+              className="flex flex-col @3xl:flex-row gap-3 h-full min-h-0 overflow-y-auto @3xl:overflow-hidden">
 
               <LeftPanel />
 
@@ -639,7 +639,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
               </Card>
 
               {/* O'ng panel */}
-              <div className="w-64 shrink-0 flex flex-col gap-3 min-h-0 overflow-y-auto">
+              <div className="w-full @3xl:w-64 @3xl:shrink-0 flex flex-col gap-3 @3xl:min-h-0 @3xl:overflow-y-auto">
                 <StageCard />
                 <DDxCard />
                 <OrderCard />
@@ -650,7 +650,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
           {/* ══ DIAGNOZ ══ */}
           {phase === 'diagnoz' && (
             <motion.div key="diagnoz" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="flex gap-3 h-full min-h-0">
+              className="flex flex-col @3xl:flex-row gap-3 h-full min-h-0 overflow-y-auto @3xl:overflow-hidden">
 
               <div className="flex-1 overflow-y-auto space-y-4 pb-6">
                 <Card className="bg-[#0f1623] border-white/8">
@@ -707,7 +707,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
                 </Button>
               </div>
 
-              <div className="w-64 shrink-0 flex flex-col gap-3">
+              <div className="w-full @3xl:w-64 @3xl:shrink-0 flex flex-col gap-3">
                 <StageCard />
                 {(orderedLabs.length > 0 || orderedImaging.length > 0) && (
                   <Card className="bg-[#0f1623] border-white/8">
@@ -739,7 +739,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
           {/* ══ DAVOLASH ══ */}
           {phase === 'davolash' && (
             <motion.div key="davolash" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="flex gap-3 h-full min-h-0">
+              className="flex flex-col @3xl:flex-row gap-3 h-full min-h-0 overflow-y-auto @3xl:overflow-hidden">
               <div className="flex-1 overflow-y-auto space-y-4 pb-6">
                 <Card className="bg-[#0f1623] border-white/8">
                   <CardHeader className="px-5 py-4">
@@ -797,7 +797,7 @@ Agar talaba tekshiruv so'rasa: "Buни shifokor buyurishi kerak" de.`;
                   {evaluating ? <><Loader2 className="w-4 h-4 animate-spin" /> AI baholaydi...</> : <>Yakunlash <Trophy className="w-4 h-4" /></>}
                 </Button>
               </div>
-              <div className="w-64 shrink-0 flex flex-col gap-3">
+              <div className="w-full @3xl:w-64 @3xl:shrink-0 flex flex-col gap-3">
                 <StageCard activeColor="med-green" />
               </div>
             </motion.div>
